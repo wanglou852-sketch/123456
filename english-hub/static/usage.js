@@ -277,5 +277,10 @@ What do you think of our new warning system?|你觉得我们的新预警系统�
 With the help of a guide, we found a way out.|在向导的帮助下，我们找到了出口。
 Her courage is worthy of respect.|她的勇气值得尊敬。
 The young lady at the desk gave me a map.|服务台的年轻女士给了我一张地图。
+Several students stayed after class to ask questions.|几名学生课后留下来提问。
+It was a difficult decision to make.|这是一个很难做出的决定。
+A truck delivered the books to the school.|一辆卡车把书送到了学校。
+The team will conduct a survey on reading habits.|这个团队将开展一项有关阅读习惯的调查。
+The library offers a wide variety of books.|图书馆提供多种多样的书籍。
 `.trim().split('\n').map(line=>line.split('|'))
 

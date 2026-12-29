@@ -17,7 +17,7 @@ js=public('ui.js')
 ui=js[:js.index('export async function api')]+js[js.index('export const tabs='):js.index('export const state=')]+js[js.index('export const jump='):js.index('export const logline=')]
 ui=ui.replace('export ','')
 # A single inline script also works when opened directly from file:// with no HTTP server.
-shared=[re.sub(r'^import .*$', '', public(f),flags=re.M).replace('export ','') for f in ('usage.js','wordkit.js','recall.js')]
+shared=[re.sub(r'^import .*$', '', public(f),flags=re.M).replace('export ','') for f in ('usage.js','retry.js','wordkit.js','recall.js')]
 parts=shared+[text(root/f) for f in ('data.js','words.js','exam.js','main.js')]
 script="'use strict';\nconst B="+stringify(bank)+";\n"+ui+'\n'+'\n'.join(parts)
 script="(()=>{\n"+script+"\n})();"

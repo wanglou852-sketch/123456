@@ -1,21 +1,22 @@
 import {$,esc,icon,btn,go,tag,bar,heading,page,tabs,jump,line,stamp,dateKey,toast,show,hide} from './ui.js'
 import {makeWordKit,spellingDiff} from './wordkit.js'
+import {retryGap,retryOrder,retryHead,retryLabel,studyGroup} from './retry.js'
 import {practiceLines} from './usage.js'
 
 const trainingTabs={learn:'单词背诵',phrase:'词组背诵',spell:'拼写自测',wrong:'错词复习',all:'浏览词库'}
-const prompts={pick:'选释义',reverse:'选英文',gap:'例句填空',recall:'回忆自评'}
+const prompts={pick:'选释义',reverse:'选英文',gap:'例句填空',recall:'主动回忆',spell:'拼写测试'}
 const drills={mix:'易混对练',pick:'快速选义',audio:'听音辨义',gap:'例句选词',spell:'默写'}
 const ratings={know:'认识',fuzzy:'模糊',forget:'忘记'}
-const wordFlow=['pick','reverse','recall']
+const wordFlow=['pick','reverse','recall','spell']
 export const isDue=c=>!!c?.due&&!c.steps?.length&&c.due<=Date.now()/1000
 export function wordLogHtml(b,zh){
  const badge=tag(b.rating==='fuzzy'?'模糊':b.ok?'已答对':'未掌握',b.ok?'':'warm')
  const body=b.training==='cycle'&&Array.isArray(b.steps)?
-  tag('三步背诵 · 1 次','gray')+(b.steps[0]?.skips?tag('此前暂跳 '+b.steps[0].skips+' 次','warm'):'')+b.steps.map((s,i)=>line((i+1)+'. '+esc(prompts[s.training]),esc(s.selectedText||''),tag(ratings[s.rating],s.rating==='know'?'':'warm'))).join(''):
+  tag(b.steps.length+' 步背诵'+(b.retry==='passed'?' · 回炉通过':''),'gray')+(b.steps[0]?.skips?tag('此前暂跳 '+b.steps[0].skips+' 次','warm'):'')+b.steps.map((s,i)=>line((i+1)+'. '+esc(prompts[s.training]),esc(s.selectedText||''),tag(ratings[s.rating],s.rating==='know'?'':'warm'))).join(''):
   (b.training?tag(b.training==='spell'?'拼写自测':prompts[b.training]||drills[b.training]||'练习','gray'):'')+
-  (b.selectedText?'<p>你的选择　'+esc(b.selectedText)+'</p>':'')+
+  (b.selectedText?'<p>你的选择　'+esc((b.letter?b.letter+' · ':'')+b.selectedText)+'</p>':'')+
   (typeof b.value==='string'?'<p>你的拼写　'+esc(b.value)+'</p>':'')
- return badge+body+'<p>'+esc(zh)+'</p><p>'+(b.due?'当次计划复习时间　'+stamp(b.due):'可在单词背诵完成三步新学。')+'</p>'
+ return badge+body+'<p>'+esc(zh)+'</p><p>'+(b.due?'当次计划复习时间　'+stamp(b.due):b.retry==='waiting'?'已进入回炉队列 · 第 '+b.attempt+' 次失误':'独立练习。')+'</p>'
 }
 const LETTERS='ABCD'
 function shuffled(items){
@@ -74,9 +75,9 @@ const equivalent=[
  ['no more','any more'],['look','see','watch'],['get','gain','obtain','receive'],['home','house','family'],
  ['way','method','approach','means'],['learn','study'],['like','love','prefer','enjoy']
 ]
-function optionsFor(x,pool){
+function optionsFor(x,pool,mate=null){
  const related=new Set(equivalent.filter(g=>g.includes(x.w)).flat())
- const part=speechPart(x), chosen=[x]
+ const part=speechPart(x), chosen=mate?[x,mate]:[x]
  const overlaps=(a,b)=>a.w.includes(b.w)||b.w.includes(a.w)||a.hints.some(m=>b.hints.some(n=>m.includes(n)||n.includes(m)))
  const source=shuffled(pool)
  for(const same of [true,false]){
@@ -117,11 +118,11 @@ const prep=x=>({...x,brief:gloss(x),hints:gloss(x).replace(/[……\s（）]/g,'
 export function makeTrainer(env){
  let bank,byWord,pools,examples,mode,round,turn
  const methods={phrase:'pick',wrong:'pick'}
- const isSpell=()=>round?.quick?round.quick==='spell':mode==='spell'||(mode==='wrong'&&methods.wrong==='spell')||!!round?.dictation
+ const isSpell=()=>turn?.method==='spell'
+ const independent=()=>round?.quick?round.quick==='spell':mode==='spell'||(mode==='wrong'&&methods.wrong==='spell')||!!round?.dictation
  const {held,kit}=env
  const toolbox=makeWordKit(env,{list:()=>bank,examples:()=>examples,drills,display,redraw:()=>{if(turn)draw()},
   practice:(list,type)=>begin(list,false,type)})
- const ready=slot=>slot.seen.length>=slot.gap
  const wrong=()=>bank.filter(x=>env.cards()[x.w]?.wrong)
  const due=x=>isDue(env.cards()[x.w])
  function init(){
@@ -147,17 +148,7 @@ export function makeTrainer(env){
   else if(mode==='spell'){
    const seen=bank.filter(x=>c[x.w]);list=shuffled(seen.length?seen:pools[0].slice(0,30))
   }else{
-   const queue=held()
-   const delayed=list.filter(x=>queue[x.w]).sort((a,b)=>Number(ready(queue[b.w]))-Number(ready(queue[a.w]))||queue[a.w].at-queue[b.w].at)
-   const ordinary=list.filter(x=>!queue[x.w])
-   const pending=ordinary.filter(x=>c[x.w]?.steps?.length).sort((a,b)=>c[b.w].seen-c[a.w].seen)
-   const waiting=ordinary.filter(due).sort((a,b)=>c[a.w].due-c[b.w].due)
-   const fresh=ordinary.filter(x=>!c[x.w]?.learned&&!c[x.w]?.due&&!c[x.w]?.steps?.length)
-   // Leave enough room for intervening words even if every card in the last group was skipped.
-   const reserve=delayed.reduce((n,x)=>Math.max(n,queue[x.w].gap-queue[x.w].seen.length),0)
-   const normal=pending.concat(waiting,fresh)
-   if(normal.length<reserve)normal.push(...shuffled(ordinary.filter(x=>c[x.w]?.learned&&!due(x)&&!c[x.w]?.steps?.length)).slice(0,reserve-normal.length))
-   list=delayed.slice(0,Math.max(1,10-Math.max(reserve,pending.length))).concat(normal)
+   list=studyGroup(list,c,held(),isDue)
   }
   begin(list.slice(0,10))
  }
@@ -166,37 +157,57 @@ export function makeTrainer(env){
   $('#dictionary').innerHTML='<div class="spread bottom"><small>共 '+a.length+' 条</small><div class="row">'+(n?btn('上一页','dict','',n-1):'')+(a.length>(n+1)*40?btn('下一页','dict','',n+1):'')+'</div></div>'+
    a.slice(n*40,n*40+40).map(x=>line(esc(display(x.w))+'　'+tag(mode==='wrong'?'错 '+env.cards()[x.w].misses+' 次':x.level),esc(x.pos+' '+x.zh),'<div class="actions">'+toolbox.star(x.w)+btn('练习','oneWord','',x.w)+'</div>')).join('')
  }
- function begin(list,dictation=false,quick='',manual=false){
+ function begin(list,dictation=false,quick=''){
   silence();turn=null
-  round={items:list,queue:list.map(x=>({x,manual})),history:[],dictation,quick,latest:new Map(),skipped:new Set()}
+  round={items:list.slice(),queue:list.slice(),history:[],dictation,quick,latest:new Map(),skipped:new Set()}
   next()
   scrollTo(0,0)
  }
  function take(){
-  const q=round.queue
-  if(isSpell()||round.quick||mode==='wrong'||mode==='phrase')return q.shift()
-  const paused=held(),cards=env.cards()
-  // Resume an unfinished word before considering a newly ready one.
-  let i=q.findIndex(({x})=>!paused[x.w]&&cards[x.w]?.steps?.length)
-  if(i<0)i=q.findIndex(({x,manual})=>paused[x.w]&&(manual||ready(paused[x.w])))
-  if(i<0)i=q.findIndex(({x})=>!paused[x.w])
-  if(i<0)return
-  const [entry]=q.splice(i,1)
-  entry.reasked=!!paused[entry.x.w]
-  return entry
+  const q=round.queue,waiting=held(),cards=env.cards(),order=retryOrder(waiting)
+  const head=retryHead(waiting)
+  // The oldest eligible card pre-empts every mode, even a manual one-word drill.
+  let x=head?byWord.get(head):null
+  let cycle=!!order.length||(!independent()&&!round.quick&&mode!=='wrong')
+  if(!x){
+   const next=order[0]&&waiting[order[0]]
+   const available=y=>!waiting[y.w]&&!round.latest.has(y.w)
+   const useful=y=>available(y)&&(!next||next.seen.length===retryGap||!next.seen.includes(y.w))
+   x=q.find(y=>useful(y)&&cards[y.w]?.steps?.length)||q.find(useful)
+   if(!x&&next){
+    // Tail of a set, a single-card drill, or a run of misses. Never shorten the gap.
+    const pool=pools[Number(byWord.get(order[0]).phrase)]
+    const candidates=pool.filter(useful)
+    x=studyGroup(candidates,cards,waiting,isDue,1)[0]||candidates[0]||bank.find(useful)
+    if(!x){
+     const last=round.history.at(-1)?.x.w
+     x=bank.find(y=>!waiting[y.w]&&y.w!==last&&!next.seen.includes(y.w))
+    }
+   }
+   if(!x&&!next)x=q.find(available)
+  }
+  if(!x)return
+  if(head)round.skipped.add(head)
+  round.queue=q.filter(y=>y.w!==x.w)
+  if(!round.items.some(y=>y.w===x.w))round.items.push(x)
+  return {x,cycle,reasked:!!head}
  }
  function next(){
   if(turn&&(turn.busy||!turn.rating))return
-  // The next step stays on this word. Consume a queue entry only after its final rating.
   const continuing=turn?.cycle&&turn.step<wordFlow.length-1
   silence()
-  const entry=continuing?{x:turn.x,retry:turn.retry,reasked:turn.reasked}:take()
+  const entry=continuing?{x:turn.x,cycle:true,reasked:turn.reasked}:take()
   if(!entry){turn=null;finish();return}
-  const {x}=entry,c=env.cards()[x.w],key=mode==='wrong'?'wrong':x.phrase?'phrase':'learn'
-  const cycle=key==='learn'&&!isSpell()&&!round.quick,steps=cycle&&!held()[x.w]?(c?.steps||[]):[]
-  const method=round.quick==='mix'?(Math.random()<.5?'pick':'reverse'):round.quick||(isSpell()?'spell':cycle?wordFlow[steps.length]:methods[key])
-  turn={...entry,notice:round.notice,key,cycle,step:steps.length,steps,method,example:examples.get(x.w),
-   kind:round.quick?'词本加练':entry.reasked?'再次选义':entry.retry?'本组回顾':mode==='wrong'?'错词复习':c?.learned||c?.wrong?'复习':'新学',choices:round.quick==='mix'?shuffled([x,x.mate]):optionsFor(x,pools[Number(x.phrase)])}
+  const {x,cycle}=entry,c=env.cards()[x.w],key=mode==='wrong'?'wrong':x.phrase?'phrase':'learn'
+  const steps=cycle?(c?.steps||[]):[],example=examples.get(x.w)
+  const flow=wordFlow.map(k=>k==='reverse'&&example?'gap':k)
+  const mix=!cycle&&round.quick==='mix'
+  const method=cycle?flow[steps.length]:mix?(Math.random()<.5?'pick':'reverse'):round.quick||(independent()?'spell':methods[key])
+  const pool=pools[Number(x.phrase)]
+  const eligible=pool.filter(y=>!held()[y.w])
+  const choices=['pick','gap','audio','reverse'].includes(method)?optionsFor(x,eligible.length>30?eligible:pool,mix?x.mate:null):[]
+  turn={...entry,notice:round.notice,key,step:steps.length,steps,method,example,flow,choices,
+   kind:entry.reasked?'回炉重学':cycle?(c?.learned||c?.wrong?'复习':'新学'):round.quick?'词本加练':mode==='wrong'?'错词复习':'拼写自测'}
   draw()
   round.notice=null
   if(method==='audio'||(kit().auto&&['pick','recall'].includes(method)))say(x.w,env)
@@ -206,7 +217,7 @@ export function makeTrainer(env){
   const {method,x,rating,busy,cycle,step}=turn
   if(cycle){
    const done=step+Number(!!rating&&!busy)
-   return '<div class="v-flow" aria-label="三步背诵">'+wordFlow.map((k,i)=>{
+   return '<div class="v-flow" aria-label="四步背诵">'+turn.flow.map((k,i)=>{
     const result=turn.steps[i]?.rating||(i===step?rating:null)
     const symbol=result==='know'?icon('check'):result==='fuzzy'?'≈':'×'
     return `<span class="${i<done?'finished '+result:i===step?'current':''}" ${i===step?'aria-current="step"':''}><i>${i<done?symbol:i+1}</i>${prompts[k]}</span>`
@@ -267,7 +278,7 @@ export function makeTrainer(env){
  function details(){
   const {x,method}=turn
   const other=turn.rating==='forget'&&turn.choices[turn.picked]
-  const correction=other?'<div class="v-confuse">你选的是　<b>'+esc(display(other.w))+'</b>　'+esc(other.brief)+'</div>':round.quick==='mix'?'<div class="v-pair">另一个词　<b>'+esc(display(x.mate.w))+'</b>　'+esc(x.mate.brief)+'</div>':''
+  const correction=other?'<div class="v-confuse">你选的是　<b>'+esc(display(other.w))+'</b>　'+esc(other.brief)+'</div>':!turn.cycle&&round.quick==='mix'?'<div class="v-pair">另一个词　<b>'+esc(display(x.mate.w))+'</b>　'+esc(x.mate.brief)+'</div>':''
   const hidden=['reverse','gap'].includes(method)
   return `<div class="v-detail"><div class="v-definition">${hidden?'<b lang="en">'+esc(display(x.w))+'</b>'+btn(icon('sound')+' 发音','sound','link'):''}
    ${x.pos?'<small>'+esc(x.pos)+'</small> ':''}${esc(x.zh)}</div>${correction}${exampleHtml()}
@@ -283,43 +294,44 @@ export function makeTrainer(env){
   }
   const c=env.cards()[turn.x.w],more=cycle&&step<wordFlow.length-1
   let wait=retryIn?'稍后回顾':c?.due?'下次复习 '+stamp(c.due):'本次为独立练习'
-  if(round.quick)wait='独立加练 · 不计新学'
-  else if(mode==='wrong'&&rating==='know')wait=c?.wrong?'再答对一次即可移出':'已移出错词本'
-  if(more)wait='已完成 '+(step+1)+' / 3 步'
+  if(!cycle&&round.quick)wait='独立加练 · 不计新学'
+  else if(!cycle&&mode==='wrong'&&rating==='know')wait=c?.wrong?'再答对一次即可移出':'已移出错词本'
+  if(more)wait='已完成 '+(step+1)+' / 4 步'
   if(busy)wait='正在保存…'
   let title=flipped?ratings[rating]:rating==='know'?'答对了':picked===-1?'不认识':'答错了'
   if(!flipped&&!isSpell())title+=' · 正确答案 '+LETTERS[turn.choices.indexOf(turn.x)]
-  if(cycle&&!more&&!busy)title='三步完成 · '+(outcome==='know'?'已记住':'待巩固')
-  const label=more?'继续'+prompts[wordFlow[step+1]]:round.queue.length?'下一张':'本组小结'
+  if(cycle&&!more&&!busy)title='四步完成 · '+(outcome==='know'?'已记住':'待巩固')
+  const label=more?'继续'+prompts[turn.flow[step+1]]:round.queue.length||Object.keys(held()).length?'下一张':'本组小结'
   const progress=busy?'':btn(label+' '+hotkey('Enter'),'nextWord','primary')
   return `<div class="v-response" role="status"><div class="spread"><div><b class="rate-${outcome||rating}">${title}</b> <small>${wait}</small></div>${progress}</div></div>`+(flipped?'':details())
  }
  function aside(){
   const {x}=turn,c=env.cards(),pool=pools[Number(x.phrase)],goal=env.goal()
-  const known=pool.filter(y=>c[y.w]?.learned)
+  const waiting=held(),order=retryOrder(waiting)
+  const known=pool.filter(y=>c[y.w]?.learned&&!c[y.w]?.wrong&&!waiting[y.w])
   const today=dateKey(new Date()),daily=known.filter(y=>dateKey(new Date(c[y.w].learned*1000))===today).length
-  const n=round.items.length,done=round.latest.size,good=[...round.latest.values()].filter(z=>z==='know').length
+  const n=round.items.length,done=round.latest.size
   const batch=env.batch?.()
   const reading=batch!==undefined&&!x.phrase?`<div class="spread v-reading"><small>百词阅读　${batch} / 100</small>${go('查看阅读','read','link')}</div>`:''
   const source=x.freq?'出现年份　'+esc(yearsLabel(x.years)):'拓展词　ECDICT 高考 / 四级'
   const dueCount=pool.filter(due).length
-  const queued=Object.keys(held()).length
-  const note=round.quick?'<p class="v-guide">词本加练不计新学。答错的词会加入错词本。</p>':turn.cycle?`<p class="v-guide">两题选对并自评“认识”才算记住。第一步选“不认识”，隔 ${kit().gap||3} 个词再问。</p>`:
-    mode==='wrong'?'<p class="v-guide">选释义或拼写均可复习。连续答对两次即可移出错词本。</p>':''
-  const listButton=toolbox.star(x.w)
+  const tip=turn.notice
+  const reminder=tip&&tip.w!==x.w?`<div class="v-reminder" role="status"><small>${prompts[tip.training]||drills[tip.training]} · 正确答案 ${tip.letter}</small><div><b lang="en">${esc(display(tip.w))}</b> ${esc(tip.brief)}</div>${tip.training==='spell'?spellingDiff(tip.typed||'',tip.w):''}</div>`:''
+  const slots=order.slice(0,3).map(w=>`<div class="v-countdown"><b>${w===x.w?'本词':esc(display(w))}</b><span>${w===x.w?'正在回炉':retryLabel(waiting[w])}</span></div>`).join('')
   const mixCount=Object.keys(env.mix()).length
   const mixLink=mixCount?btn('易混词 · '+mixCount,'myBook','link','mix'):''
-  const tip=turn.notice
-  const reminder=tip&&tip.w!==x.w?`<div class="v-reminder" role="status"><small>刚刚跳过 · 隔 ${held()[tip.w]?.gap||3} 词再问</small><div><b lang="en">${esc(display(tip.w))}</b> ${esc(tip.brief)}</div></div>`:''
   return `<aside class="study-side">
-   <div class="card session-card"><div class="spread"><h2>本组进度</h2><small>${turn.cycle&&queued?'待重问 '+queued+' 词':round.queue.filter(t=>t.retry).length+' 张待回顾'}</small></div>
+   <div class="card session-card"><div class="spread"><h2>本组进度</h2>${btn('待回炉 '+order.length,'myBook','link','held')}</div>
    <div class="v-track"><div class="v-ring ${done?'started':''}" style="--p:${done/n*100}%"><div><b>${done}</b> / ${n}</div></div>
-   <div class="v-counts"><div><i></i>已记住 <b>${good}</b></div><div><i></i>待巩固 <b>${done-good}</b></div><div><i></i>未完成 <b>${n-done}</b></div></div></div>
-   ${note}${reminder}<div class="spread shelf"><b>${x.phrase?'词组':'单词'}进度</b><small>${known.length.toLocaleString('en-US')} / ${pool.length.toLocaleString('en-US')}</small></div>
-   ${bar(known.length/pool.length*100)}<div class="spread today-vocab"><small>今日新学　${daily}${x.phrase?'':' / '+goal}</small><small>到期　${dueCount}</small></div>${reading}</div>
-   <div class="card card-info"><div class="spread"><h2>这张词卡</h2>${listButton}</div>
-   <div class="spread v-meta"><span>累计失误　${c[x.w]?.misses||0} 次</span>${btn(kit().notes?.[x.w]?'查看笔记':'写笔记','wordNote','link',x.w)}</div><div class="actions">${mode==='wrong'?btn('查看错词本','wrongList','link'):''}${mixLink}</div><div class="muted">${source}</div>
-   ${c[x.w]?.wrong?'<p class="muted">已在错词本 · 连续答对 '+Math.min(c[x.w].streak,2)+' 次</p>':''}</div>
+   <div class="v-counts"><div><i></i>已通过 <b>${done}</b></div><div><i></i>未完成 <b>${n-done}</b></div></div></div>
+   <div class="spread shelf"><b>今日新学 · ${x.phrase?'词组':'单词'}</b><b>${daily}${x.phrase?'':' / '+goal}</b></div>
+   ${bar(Math.min(100,(x.phrase?known.length/pool.length:daily/goal)*100))}
+   <div class="spread today-vocab"><small>已掌握　${known.length.toLocaleString('en-US')} / ${pool.length.toLocaleString('en-US')}</small><small>到期　${dueCount}</small></div>
+   ${slots?'<div class="v-wait">'+slots+(order.length>3?btn('查看全部 '+order.length+' 个','myBook','link','held'):'')+'</div>':''}
+   ${reminder}<p class="v-guide">${turn.cycle?'选错即换词。完整通过 5 个不同词条后，从头回炉。':'加练不计新学。出错后自动进入五词回炉。'}</p>${reading}</div>
+   <div class="card card-info"><div class="spread"><h2>这张词卡</h2>${toolbox.star(x.w)}</div>
+   <div class="spread v-meta"><span>累计失误　${c[x.w]?.misses||0} 次</span>${btn(kit().notes?.[x.w]?'查看笔记':'写笔记','wordNote','link',x.w)}</div>
+   <div class="actions">${btn('查看错词本','wrongList','link')}${mixLink}</div><div class="muted">${source}</div></div>
   </aside>`
  }
  function draw(){
@@ -334,6 +346,7 @@ export function makeTrainer(env){
   if($('#spell')){
    $('#spell').dataset.index=turn.x.w
    $('#spell').value=turn.typed||''
+   $('#spell').focus({preventScroll:true})
    $('#spell').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.repeat)$('[data-do=spell]').click()}
   }
   if($('#ctx')&&!turn.busy&&['语境记忆','词根词缀'].includes(env.method?.()))context().catch(e=>toast(e.message))
@@ -357,47 +370,34 @@ export function makeTrainer(env){
    return
   }
   const missed=trouble()
-  const waiting=round.items.filter(x=>held()[x.w]&&round.skipped.has(x.w))
-  const once=round.items.filter(x=>round.latest.has(x.w)&&!missed.includes(x)).length
+  const waiting=Object.keys(held())
+  const once=round.items.filter(x=>round.latest.has(x.w)&&!round.skipped.has(x.w)).length
   const again=round.history.length-round.latest.size
   const more=round.quick?btn('返回我的词本','myBook','primary'):btn('下一组 '+icon('arrow'),'wordMode','primary',mode==='all'?'learn':mode)
   $('#practice').innerHTML=`<section class="study card"><h2>${round.quick?'词本加练':'本组小结'}</h2><div class="score">首次答对 ${once} / ${n}</div>
-   <p class="desc bottom">完成 ${round.latest.size} 词 · 本组回顾 ${again} 次。${waiting.length?'还有 '+waiting.length+' 词待重问，会在后续背诵中自动穿插。':'重复练习不增加新词数量。'}</p>
-   <div class="actions bottom">${more}${missed.length?btn((waiting.length?'现在重问易错词':'再练易错词')+' · '+missed.length,'redoWords'):''}${!isSpell()?btn('本组默写','spellRound'):''}</div>
-   ${round.items.map(x=>line(esc(display(x.w)),esc(x.zh),tag(waiting.includes(x)?'待重问':ratings[round.latest.get(x.w)]||'待练',!waiting.includes(x)&&round.latest.get(x.w)==='know'?'':'warm'))).join('')}</section>`
+   <p class="desc bottom">完成 ${round.latest.size} 词 · 本组回顾 ${again} 次。${waiting.length?'还有 '+waiting.length+' 词待回炉。可用的不同词条不足，请完成其他词条后继续。':'重复练习不增加新词数量。'}</p>
+   <div class="actions bottom">${more}${missed.length?btn((waiting.length?'继续回炉':'再练易错词')+' · '+missed.length,'redoWords'):''}${!independent()?btn('本组默写','spellRound'):''}</div>
+   ${round.items.map(x=>line(esc(display(x.w)),esc(x.zh),tag(waiting.includes(x.w)?'待回炉':ratings[round.latest.get(x.w)]||'待练',!waiting.includes(x.w)&&round.latest.get(x.w)==='know'?'':'warm'))).join('')}</section>`
   scrollTo(0,0)
  }
  function trouble(){
-  return round.items.filter(x=>round.skipped.has(x.w)||round.history.some(z=>x===z.x&&z.rating!=='know'))
+  return round.items.filter(x=>round.skipped.has(x.w))
  }
- async function skipWord(){
-  const t=turn,r=round,host=$('#practice')
-  if(!t||!host||t.rating||t.busy)return
-  if(!t.cycle||t.step!==0)return markTurn('forget',-1)
-  t.busy=true
-  try{
-   await env.save(t.x.w,{rating:'forget',training:'defer',selectedText:'不认识'})
-  }catch(e){t.busy=false;throw e}
-  if(t!==turn||!host.isConnected)return
-  // One automatic retry per group. Repeated skips are kept for the next group.
-  if(!t.reasked&&!r.skipped.has(t.x.w))r.queue.push({x:t.x,retry:true})
-  r.skipped.add(t.x.w)
-  r.notice=t.x
-  turn=null
-  next()
- }
+ const skipWord=()=>markTurn('forget',-1)
  // A turn accepts exactly one response, even under key repeat or a slow local request.
  async function markTurn(rating,picked,typed){
   const t=turn,r=round,host=$('#practice')
   if(!t||!host||t.rating||t.busy)return
-  const {x,choices}=t
+  const {x,choices,cycle}=t
   const training=t.flipped?'recall':t.method
   const selected=typeof picked==='number'&&picked>=0?choices[picked]:null
-  const selectedText=selected?(['pick','audio'].includes(training)?selected.brief:selected.w):picked===-1?'不认识':''
+  const selectedText=selected?(['pick','audio'].includes(training)?selected.brief:selected.w):
+   picked===-1?'不认识':training==='recall'?ratings[rating]:typed||''
   Object.assign(t,{rating,picked,typed,busy:true})
-  draw()
+  if(rating==='know')draw()
   try{
-   await env.save(x.w,{rating,training,typed,selectedText,confused:rating==='forget'?selected?.w:undefined,wrongReview:!r.quick&&mode==='wrong',quick:!!r.quick})
+   await env.save(x.w,{rating,training,typed,selectedText,cycle,letter:selected?LETTERS[picked]:'',
+    confused:rating==='forget'?selected?.w:undefined,wrongReview:!cycle&&!r.quick&&mode==='wrong',quick:!cycle&&!!r.quick})
   }catch(e){
    t.rating=null;t.busy=false
    if(t===turn&&host.isConnected)draw()
@@ -405,14 +405,18 @@ export function makeTrainer(env){
   }
   if(t!==turn||!host.isConnected)return
   t.busy=false
-  if(t.cycle&&t.step<wordFlow.length-1){draw();return}
-  const outcome=t.cycle&&t.steps.some(s=>s.rating==='forget')?'forget':rating
-  t.outcome=outcome
-  r.history.push({x,rating:outcome});r.latest.set(x.w,outcome)
-  // Only one extra appearance for each item per round. A missed review stays due.
-  if(!isSpell()&&!round.quick&&outcome!=='know'&&!t.retry&&r.queue.length){
-   t.retryIn=Math.min(r.queue.length,outcome==='fuzzy'?5:2)
-   r.queue.splice(t.retryIn,0,{x,retry:true})
+  if(rating!=='know'){
+   r.skipped.add(x.w)
+   r.latest.delete(x.w)
+   r.history.push({x,rating})
+   r.notice={...x,training,letter:selected?LETTERS[choices.indexOf(x)]:'',typed}
+   turn=null
+   next()
+   return
+  }
+  if(!cycle||t.step===wordFlow.length-1){
+   t.outcome=rating
+   r.history.push({x,rating});r.latest.set(x.w,rating)
   }
   draw()
  }
@@ -426,7 +430,7 @@ export function makeTrainer(env){
   if(method==='gap'&&!turn.x.phrase)return
   methods[turn.key]=turn.method=method;turn.flipped=false;draw()
  }
- const flip=()=>{if(!round.quick&&!turn.rating&&(!turn.cycle||turn.method==='recall')&&mode!=='wrong'){turn.flipped=true;draw()}}
+ const flip=()=>{if(turn.method==='recall'&&!turn.rating){turn.flipped=true;draw()}}
  const actions={
   ...toolbox.actions,
   wordHint:()=>{turn.hint=!turn.hint;draw()},
@@ -438,7 +442,7 @@ export function makeTrainer(env){
   skipWord,rateWord:v=>markTurn(v,v),
   nextWord:next,spell:()=>spelling($('#spell').value),missSpell:()=>spelling(''),
   spellRound:()=>begin(shuffled(round.items),true,round.quick?'spell':''),
-  redoWords:()=>begin(trouble(),isSpell(),round.quick,true),
+  redoWords:()=>begin(trouble(),independent(),round.quick),
   sound:()=>say(turn.x.w,env)
  }
  window.addEventListener('hashchange',silence)

@@ -1,3 +1,4 @@
+import {retryLabel} from './retry.js'
 import {$,esc,btn,icon,line,dateKey,show,hide,toast} from './ui.js'
 
 // Align insertions and omissions so a single missing letter doesn't paint the whole word red.
@@ -28,21 +29,20 @@ export function makeWordKit(env,ui){
  const confusing=w=>Object.entries(mix()[w]||{}).sort((a,b)=>b[1]-a[1])
  let index
  let filter='star',matches=[],pageIndex=0
- const title={star:'收藏',mix:'易混词',held:'待重问',wrong:'错词',today:'今日新学',due:'到期',notes:'笔记',core:'真题必背',phrase:'词组'}
+ const title={star:'收藏',mix:'易混词',held:'待回炉',wrong:'错词',today:'今日新学',due:'到期',notes:'笔记',core:'真题必背',phrase:'词组'}
  const isStar=w=>kit().star?.includes(w)
  const star=w=>btn(isStar(w)?'★ 已收藏':'☆ 收藏','wordStar','link v-star'+(isStar(w)?' active':''),w)
  function wordPrefs(){
-  const {gap=3,auto,exam}=kit()
-  show(`<div class="v-config"><h2>背词设置</h2><p class="desc">第一步选“不认识”立即换词。间隔只计算不同的单词。</p>
-   <label>新跳过的词隔多久重问<select id="v-interval">${[2,3,5].map(n=>'<option '+(n===gap?'selected':'')+' value="'+n+'">隔 '+n+' 个词</option>').join('')}</select></label>
+  const {auto,exam}=kit()
+  show(`<div class="v-config"><h2>背词设置</h2><p class="desc">选错即换词。完整通过 5 个不同词条后，从第一步回炉。</p>
    <label>看到英文时自动发音<input type="checkbox" id="v-auto" ${auto?'checked':''}></label>
    <label>英文使用试卷字体 Times New Roman<input type="checkbox" id="v-exam" ${exam?'checked':''}></label>
    <p class="muted">A–D 或 1–4 选答案，0 不认识，P 发音，空格显示释义，1–3 自评，Enter 继续。</p>
    <div class="actions top">${btn('保存设置','saveWordPrefs','primary')}</div></div>`)
  }
  async function saveWordPrefs(){
-  await customize({op:'preferences',gap:+$('#v-interval').value,auto:$('#v-auto').checked,exam:$('#v-exam').checked})
-  hide();ui.redraw();toast('设置已保存。已跳过的词沿用原有间隔。')
+  await customize({op:'preferences',gap:5,auto:$('#v-auto').checked,exam:$('#v-exam').checked})
+  hide();ui.redraw();toast('设置已保存。')
  }
  function wordNote(w){
   show(`<h2>我的笔记</h2><p class="desc">随这张词卡保存，核对答案时显示。</p>
@@ -87,6 +87,7 @@ export function makeWordKit(env,ui){
    notes:x=>notes[x.w],core:x=>!x.phrase&&x.freq&&x.level==='必背',phrase:x=>x.phrase
   }[filter]
   matches=ui.list().filter(x=>accept(x)&&(!term||[x.w,x.zh,notes[x.w]||'',...Object.keys(mix()[x.w]||{})].some(v=>v.toLowerCase().includes(term))))
+  if(filter==='held')matches.sort((a,b)=>queue[a.w].at-queue[b.w].at)
   if(filter==='wrong')matches.sort((a,b)=>cards[b.w].misses-cards[a.w].misses)
   if(filter==='mix')matches.sort((a,b)=>confusing(b.w)[0][1]-confusing(a.w)[0][1])
   const size=12,count=matches.length,gaps=matches.filter(x=>ui.examples().has(x.w)).length
@@ -96,7 +97,7 @@ export function makeWordKit(env,ui){
   const pager=`<div class="spread top"><small>共 ${count} 个词条</small><div class="actions">${n?btn('上一页','bookPage','link',n-1):''}${(n+1)*size<count?btn('下一页','bookPage','link',n+1):''}</div></div>`
   const empty=filter==='star'&&!term?'在词卡上点「☆ 收藏」，或点右上角「批量收藏」添加词条。':'暂无符合条件的词条。'
   $('#v-booklist').innerHTML=count?'<div class="actions top">'+tools+'</div>'+pager+matches.slice(n*size,(n+1)*size).map(x=>{
-   const slot=queue[x.w],status=slot?' · '+(slot.gap>slot.seen.length?'再隔 '+(slot.gap-slot.seen.length)+' 词':'可重问'):''
+   const slot=queue[x.w],status=slot?' · 待回炉 · '+retryLabel(slot):''
    const comparison=filter==='mix'?confusing(x.w).map(([other,n])=>`<div class="v-pair">误选 ${n} 次　<b>${esc(ui.display(other))}</b>　${esc(index.get(other).brief)}</div>`).join(''):''
    return line(esc(ui.display(x.w))+' <small>'+esc(x.pos)+status+'</small>',esc(x.zh)+comparison+(notes[x.w]?'<div class="v-note">'+esc(notes[x.w])+'</div>':''),
     '<div class="actions">'+btn('笔记','bookNote','link',x.w)+star(x.w)+'</div>')
