@@ -73,6 +73,15 @@ def summary(c,kind,payload):
                 if x['score']<x['pts']:weak[x['tag'] or s['name']]+=1
     result['易错点次数']=dict(weak)
     result['最近问卷回答']=get(c,'lastSurvey',[])
+    # Only aggregate counts go to the optional coach. Raw answers remain local.
+    result['近48小时']['回炉薄弱环节']=rows(c,"""
+        select json_extract(body,'$.training') as stage,count(*) as failures,count(distinct title) as words
+        from events where at>=? and json_extract(body,'$.retry')='waiting' group by stage""",since)
+    result['近48小时']['高频错词']=rows(c,"""
+        select title as word,count(*) as failures from events where at>=?
+        and json_extract(body,'$.retry')='waiting' group by title order by failures desc,title limit 30""",since)
+    result['近48小时']['回炉通过次数']=one(c,"select count(*) n from events where at>=? and json_extract(body,'$.retry')='passed'",since)['n']
+    result['待回炉数']=len(word_queue(c))
     result['累计已学词条']=one(c,'select count(*) n from cards where learned>0')['n']
     return result
 

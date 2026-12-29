@@ -26,14 +26,14 @@ assert get('state')['cards']==[]
 assert c.get('/api/pronounce?w=not-a-bank-entry').status_code==404
 assert c.get('/api/pronounce?w=time',headers={'Sec-Fetch-Site':'cross-site'}).status_code==403
 def complete(con,w):
-    for step in WORD_FLOW:result=card(con,w,'learn',True,'know',step)
+    for step in WORD_FLOW:result=card(con,w,'learn',w if step=='spell' else True,'know',step)
     return result
 with db(True) as con:
     put(con,'enabled',False)
     for w in VOCAB[:99]:
         complete(con,w['w'])
     for _ in range(3):complete(con,VOCAB[0]['w'])
-    card(con,'according to','learn',True)
+    complete(con,'according to')
     assert len(getattr(jobs,'get')(con,'batch'))==99
     target=VOCAB[99]['w']
     for step in ('pick','reverse'):
@@ -45,6 +45,7 @@ with db(True) as con:
         except ValueError:pass
         else:raise AssertionError('Replayed step accepted')
     card(con,target,'learn',True,'know','recall')
+    card(con,target,'learn',target,'know','spell')
     assert one(con,'select streak from cards where w=?',target)['streak']==1
     assert len(rows(con,"select * from events where kind='背词' and title=?",target))==1
     assert not jobs.get(con,'batch')
@@ -56,38 +57,17 @@ with db(True) as con:
         assert not jobs.get(con,'batch')
     assert not one(con,'select * from cards where w=?',VOCAB[100]['w'])['learned']
     other=VOCAB[101]['w']
-    for step in ('pick','reverse'):card(con,other,'learn',False,'forget',step)
-    failed=card(con,other,'learn',True,'know','recall')['current']
-    assert failed['wrong'] and failed['misses']==1 and failed['learned']==0
-    for expected in [1,0]:
-        result=card(con,other,'wrong',True,'know','pick')['current']
-        assert result['wrong']==expected and not result['learned']
-    assert not jobs.get(con,'batch')
-    # The legacy first-step failure must not silently advance to the English choice.
-    w=VOCAB[102]['w']
-    old_steps=[dict(training='pick',rating='forget',selectedText='不认识'),dict(training='reverse',rating='know',selectedText=w)]
-    put(con,'wordSteps',{w:old_steps})
-    assert word_queue(con,{w:old_steps})[w]['gap']==3
-    first=card(con,w,'learn',False,'forget','defer')
-    assert not first['current']['learned'] and first['wrong'] and first['current']['misses']==1
-    assert not one(con,"select * from events where kind='背词' and title=?",w)
-    for v in ['people','people','time','because']:
-        complete(con,v)
-    assert jobs.get(con,'wordQueue')[w]['seen']==['people','time','because']
-    assert not card(con,w,'quick',w,'know','spell')['current']['learned']
-    assert not jobs.get(con,'batch') and w in jobs.get(con,'wordQueue')
-    partial=card(con,w,'learn',True,'know','pick')
-    step=partial['current']['steps'][0]
-    assert step['prior']==old_steps and step['skips']==2 and w not in partial['wordQueue']
-    assert len(partial['current']['steps'])==1
-    for phase in ('reverse','recall'):card(con,w,'learn',True,'know',phase)
-    assert jobs.get(con,'batch')==[w]
-    assert len(rows(con,"select * from events where kind='背词' and title=?",w))==1
-    update_word_kit(con,dict(op='preferences',gap=5,auto=False,exam=True))
-    assert card(con,VOCAB[103]['w'],'learn',False,'forget','pick','不认识')['wordQueue'][VOCAB[103]['w']]['gap']==5
+    card(con,other,'learn',True,'know','pick')
+    failed=card(con,other,'learn',False,'forget','gap','wrong',letter='B')['current']
+    assert failed['wrong'] and failed['misses']==1 and failed['learned']==0 and 'steps' not in failed
+    for w in VOCAB[:5]:complete(con,w['w'])
+    result=complete(con,other)['current']
+    assert not result['wrong'] and result['learned'] and jobs.get(con,'batch')==[other]
+    update_word_kit(con,dict(op='preferences',gap=2,auto=False,exam=True))
+    assert jobs.get(con,'wordKit')['gap']==5
 for word in ['people','according to']:
-    for text,wrong in [('oops',1),(word,1),(word,0)]:
-        assert post('word',dict(mode='spell',value=text,w=word))['wrong']==wrong
+    assert post('word',dict(mode='spell',value='oops',w=word))['wrong']
+    assert c.post('/api/word',headers={'X-Study':'local'},json=dict(mode='spell',value=word,w=word)).status_code==400
 assert len(post('quiz',{}))==80
 assert post('estimate',dict(answers=[-1]*80))['estimate']==0
 assert len([x for x in get('state')['cards'] if x['wrong']])>=80

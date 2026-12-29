@@ -89,7 +89,7 @@ def state():
             if item['w'] in pending:item['steps']=pending[item['w']]
         scores=rows(c,"select at,id,json_extract(body,'$.score') score from events where kind='成绩' order by id desc limit 12")
         today=one(c,"select count(*) n from events where at>=? and kind='逐句写作'",midnight)['n']
-        return jsonify(wrote=today,cards=done,wordQueue=word_queue(c,pending),wordKit=get(c,'wordKit',{}),wordMix=word_mix(c),
+        return jsonify(wrote=today,cards=done,wordVersion=2,wordQueue=word_queue(c),wordKit=get(c,'wordKit',{}),wordMix=word_mix(c),
           batch=get(c,'batch',[]),plan=get(c,'plan',{}),survey=get(c,'survey',[]),enabled=get(c,'enabled',True),
           next=get(c,'next'),essay=get(c,'writing',{}),model=engine.status(),codex=bool(sync.cli()),scores=scores,
           jobs=rows(c,"select id,kind,at,status,msg,due,tries from jobs where status!='done' or at>? order by id desc limit 60",now()-86400),
@@ -206,7 +206,7 @@ def post(action):
     with db(True) as c:
         if action=='wordKit':return jsonify(update_word_kit(c,a))
         if action=='word':
-            return jsonify(card(c,a['w'],a['mode'],a['value'],a.get('rating'),a.get('training'),a.get('selectedText',''),a.get('confused')))
+            return jsonify(card(c,a['w'],a['mode'],a['value'],a.get('rating'),a.get('training'),a.get('selectedText',''),a.get('confused'),a.get('letter','')))
         if action=='quiz':return jsonify(quiz(c))
         if action=='estimate':return jsonify(estimate(c,a['answers']))
         if action=='task':
