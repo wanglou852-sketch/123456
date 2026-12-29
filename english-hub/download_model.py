@@ -2,6 +2,7 @@
 import hashlib,time,requests
 from pathlib import Path
 file=Path(__file__).parent/'data'/'Qwen3-4B-Instruct-2507-Q4_K_M.gguf'
+file.parent.mkdir(parents=True,exist_ok=True)
 part=file.with_suffix('.part')
 expected='3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597'
 for i in range(5):

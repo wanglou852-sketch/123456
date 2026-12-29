@@ -168,7 +168,7 @@ export function makeTrainer(env){
   const head=retryHead(waiting)
   // The oldest eligible card pre-empts every mode, even a manual one-word drill.
   let x=head?byWord.get(head):null
-  let cycle=!!order.length||(!independent()&&!round.quick&&mode!=='wrong')
+  const cycle=!!order.length||(!independent()&&!round.quick&&mode!=='wrong')
   if(!x){
    const next=order[0]&&waiting[order[0]]
    const available=y=>!waiting[y.w]&&!round.latest.has(y.w)
@@ -184,7 +184,6 @@ export function makeTrainer(env){
      x=bank.find(y=>!waiting[y.w]&&y.w!==last&&!next.seen.includes(y.w))
     }
    }
-   if(!x&&!next)x=q.find(available)
   }
   if(!x)return
   if(head)round.skipped.add(head)
@@ -204,7 +203,7 @@ export function makeTrainer(env){
   const mix=!cycle&&round.quick==='mix'
   const method=cycle?flow[steps.length]:mix?(Math.random()<.5?'pick':'reverse'):round.quick||(independent()?'spell':methods[key])
   const pool=pools[Number(x.phrase)]
-  const eligible=pool.filter(y=>!held()[y.w])
+  const waiting=held(),eligible=pool.filter(y=>!waiting[y.w])
   const choices=['pick','gap','audio','reverse'].includes(method)?optionsFor(x,eligible.length>30?eligible:pool,mix?x.mate:null):[]
   turn={...entry,notice:round.notice,key,step:steps.length,steps,method,example,flow,choices,
    kind:entry.reasked?'回炉重学':cycle?(c?.learned||c?.wrong?'复习':'新学'):round.quick?'词本加练':mode==='wrong'?'错词复习':'拼写自测'}
@@ -317,10 +316,12 @@ export function makeTrainer(env){
   const dueCount=pool.filter(due).length
   const tip=turn.notice
   const reminder=tip&&tip.w!==x.w?`<div class="v-reminder" role="status"><small>${prompts[tip.training]||drills[tip.training]} · 正确答案 ${tip.letter}</small><div><b lang="en">${esc(display(tip.w))}</b> ${esc(tip.brief)}</div>${tip.training==='spell'?spellingDiff(tip.typed||'',tip.w):''}</div>`:''
-  const slots=order.slice(0,3).map(w=>`<div class="v-countdown"><b>${w===x.w?'本词':esc(display(w))}</b><span>${w===x.w?'正在回炉':retryLabel(waiting[w])}</span></div>`).join('')
+  const lines=order.slice(0,3).map(w=>`<div class="v-countdown"><b>${w===x.w?'本词':esc(display(w))}</b><span>${w===x.w?'正在回炉':retryLabel(waiting[w])}</span></div>`)
+  const slots=lines.join('')
   const mixCount=Object.keys(env.mix()).length
   const mixLink=mixCount?btn('易混词 · '+mixCount,'myBook','link','mix'):''
-  return `<aside class="study-side">
+  const compact=`<div class="v-mobile-progress"><div class="spread"><b>今日新学　${daily}${x.phrase?' 组':' / '+goal}</b>${btn('待回炉 '+order.length,'myBook','link','held')}</div>${lines[0]||''}${reminder}</div>`
+  return [compact,`<aside class="study-side">
    <div class="card session-card"><div class="spread"><h2>本组进度</h2>${btn('待回炉 '+order.length,'myBook','link','held')}</div>
    <div class="v-track"><div class="v-ring ${done?'started':''}" style="--p:${done/n*100}%"><div><b>${done}</b> / ${n}</div></div>
    <div class="v-counts"><div><i></i>已通过 <b>${done}</b></div><div><i></i>未完成 <b>${n-done}</b></div></div></div>
@@ -332,7 +333,7 @@ export function makeTrainer(env){
    <div class="card card-info"><div class="spread"><h2>这张词卡</h2>${toolbox.star(x.w)}</div>
    <div class="spread v-meta"><span>累计失误　${c[x.w]?.misses||0} 次</span>${btn(kit().notes?.[x.w]?'查看笔记':'写笔记','wordNote','link',x.w)}</div>
    <div class="actions">${btn('查看错词本','wrongList','link')}${mixLink}</div><div class="muted">${source}</div></div>
-  </aside>`
+  </aside>`]
  }
  function draw(){
   const root=$('#practice')
@@ -342,7 +343,8 @@ export function makeTrainer(env){
   if(tab)tab.textContent='错词复习 '+wrong().length
   if($('#spell')&&!turn.rating&&$('#spell').dataset.index===turn.x.w)turn.typed=$('#spell').value
   const hint=turn.hint?'<div class="v-hint" lang="en">'+esc(turn.example.en)+'</div>':''
-  root.innerHTML=`<div class="v-layout"><section class="card v-card ${kit().exam?'v-exam':''}">${header()}${prompt()}${hint}${choices()}${feedback()}</section>${aside()}</div>`
+  const [compact,sidebar]=aside()
+  root.innerHTML=`<div class="v-layout"><section class="card v-card ${kit().exam?'v-exam':''}">${header()}${prompt()}${hint}${choices()}${feedback()}</section>${sidebar}${compact}</div>`
   if($('#spell')){
    $('#spell').dataset.index=turn.x.w
    $('#spell').value=turn.typed||''
@@ -365,19 +367,22 @@ export function makeTrainer(env){
  }
  function finish(){
   const n=round.items.length
+  if(Object.keys(held()).length){
+   $('#practice').innerHTML='<section class="study card"><h2>可用于间隔的不同词条不足</h2><p>已保留待回炉队列。请查看词本，完成可用的其他词条后继续。</p>'+btn('待回炉 '+Object.keys(held()).length,'myBook','link','held')+'</section>'
+   return
+  }
   if(!n){
    $('#practice').innerHTML='<div class="card center"><h2>'+(mode==='wrong'?'错词本是空的':'本次没有到期或未学的词条')+'</h2><p class="desc bottom">可以去词库选词，也可以用拼写巩固记忆。</p>'+go('浏览词库','words/all')+' '+go('拼写自测','words/spell','primary')+'</div>'
    return
   }
   const missed=trouble()
-  const waiting=Object.keys(held())
   const once=round.items.filter(x=>round.latest.has(x.w)&&!round.skipped.has(x.w)).length
-  const again=round.history.length-round.latest.size
+  const again=round.history.filter(entry=>entry.rating!=='know').length
   const more=round.quick?btn('返回我的词本','myBook','primary'):btn('下一组 '+icon('arrow'),'wordMode','primary',mode==='all'?'learn':mode)
   $('#practice').innerHTML=`<section class="study card"><h2>${round.quick?'词本加练':'本组小结'}</h2><div class="score">首次答对 ${once} / ${n}</div>
-   <p class="desc bottom">完成 ${round.latest.size} 词 · 本组回顾 ${again} 次。${waiting.length?'还有 '+waiting.length+' 词待回炉。可用的不同词条不足，请完成其他词条后继续。':'重复练习不增加新词数量。'}</p>
-   <div class="actions bottom">${more}${missed.length?btn((waiting.length?'继续回炉':'再练易错词')+' · '+missed.length,'redoWords'):''}${!independent()?btn('本组默写','spellRound'):''}</div>
-   ${round.items.map(x=>line(esc(display(x.w)),esc(x.zh),tag(waiting.includes(x.w)?'待回炉':ratings[round.latest.get(x.w)]||'待练',!waiting.includes(x.w)&&round.latest.get(x.w)==='know'?'':'warm'))).join('')}</section>`
+   <p class="desc bottom">完成 ${round.latest.size} 词 · 本组失误 ${again} 次。重复练习不增加新词数量。</p>
+   <div class="actions bottom">${more}${missed.length?btn('再练易错词'+' · '+missed.length,'redoWords'):''}${!independent()?btn('本组默写','spellRound'):''}</div>
+   ${round.items.map(x=>line(esc(display(x.w)),esc(x.zh),tag(ratings[round.latest.get(x.w)]||'待练',round.latest.get(x.w)==='know'?'':'warm'))).join('')}</section>`
   scrollTo(0,0)
  }
  function trouble(){

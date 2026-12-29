@@ -2,9 +2,9 @@ const routes={home:'学习首页',words:'词汇训练',test:'词汇量测试',gr
 $('nav').innerHTML=Object.entries(routes).map(([k,n])=>(k==='words'?'<h5>日常训练</h5>':k==='exam'?'<h5>考试与记录</h5>':'')+'<a href="#'+k+'">'+icon(k==='data'?'down':k)+n+'</a>').join('')
 const metric=(k,c,title,value,after,path)=>'<a class="stat" href="#'+path+'">'+box(k,c)+'<div><small>'+title+'</small><strong>'+esc(value)+' <small>'+after+'</small></strong></div></a>'
 const logLine=r=>line(esc(r.name)+'　'+badgeFor(r),esc(r.kind)+'　'+stamp(r.at),btn('查看 '+icon('next'),'detail','link',r.id))
-function todayCount(){return Object.values(state.cards).filter(x=>x.learned&&dateOf(x.learned)===today()&&!x.w.includes(' ')).length}
+function todayCount(){return Object.values(state.cards).filter(x=>x.learned&&!x.wrong&&dateOf(x.learned)===today()&&!x.w.includes(' ')).length}
 function home(){
- const h=logs(),daily=goal(),count=todayCount(),learned=vocab.filter(x=>state.cards[x.w]?.learned).length
+ const h=logs(),daily=goal(),count=todayCount(),learned=vocab.filter(x=>state.cards[x.w]?.learned&&!state.cards[x.w].wrong).length
  const rec=h.find(x=>x.kind==='模考'&&!totals(x.body).manual.length)
  const todayLogs=h.filter(x=>dateOf(x.at)===today())
  const prac=todayLogs.filter(x=>x.kind==='专项').length
@@ -17,7 +17,7 @@ function home(){
  page('<div class="hero"><div class="caps">河南专升本　 /　 公共英语</div><h1>'+hero+'</h1><p>'+(left?'完成一组新词，再用一道题检验记忆。':'选一组专项练习，核对答案和解析。')+'</p>'+go((left?'开始背词 ':'练习专项 ')+icon('arrow'),left?'words':'target','primary')+'</div>'+
  '<div class="metrics">'+metric('book','','累计学词',learned,'/ 4,000','words')+metric('history','blue','待复习',dueWords().length,'词条','words')+metric('target','orange','错词本',incorrect().length,'词条','words/wrong')+metric('flag','purple','最近模考',rec?totals(rec.body).score:'—','/ 150',rec?'result/'+rec.id:'exam')+'</div>'+
  '<div class="split"><div class="card"><div class="spread"><h2>今日任务</h2>'+tag('已完成 '+done+' / 3','gray')+'</div>'+
- line('核心词汇','新词 '+count+' / '+daily+'　·　优先复习到期词',go(left?'去背词':'复习','words',left?'primary':''),box('book'))+
+ line('核心词汇','新词 '+count+' / '+daily+'　·　优先完成回炉',go(left?'去背词':'复习','words',left?'primary':''),box('book'))+
  line('题型专项','完成一组练习　·　已练 '+prac+' 组',go('去练习','target'),box('target','blue'))+
  line('作文练笔',writing?'今日已提交练笔':'选一个话题，写一篇 120 词短文',go('去写作','write'),box('write','orange'))+'</div>'+
  '<div class="card"><div class="spread"><h2>近七天学习</h2><small>活跃 '+days.filter(x=>x.n).length+' 天</small></div><div class="week">'+days.map((x,i)=>'<div class="'+(i===6?'today':'')+'" title="'+x.n+' 条记录"><i><b style="height:'+x.n/peak*100+'%"></b></i>'+(i===6?'今':x.day)+'</div>').join('')+'</div><hr><div class="spread bottom"><h3>今日新词</h3>'+go('调整目标','data','link')+'</div>'+bar(count/daily*100)+'<p class="desc">已完成 '+count+' 个，目标 '+daily+' 个。</p></div></div>'+

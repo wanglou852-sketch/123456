@@ -13,7 +13,7 @@ def tick():
 def run(ai=False):
     kinds=('阅读','批卷') if ai else ('分析','两日复盘','方法评估')
     with db(True) as c:
-        if not ai and not get(c,'enabled',True):return False
+        if not ai and not get(c,'enabled',False):return False
         clause='kind in ('+','.join('?' for _ in kinds)+')'
         if one(c,"select id from jobs where status='running' and "+clause,*kinds):return False
         j=one(c,"select * from jobs where status in ('queued','retry') and due<=? and "+clause+" order by (kind='阅读'),id limit 1",now(),*kinds)

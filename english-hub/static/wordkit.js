@@ -69,7 +69,7 @@ export function makeWordKit(env,ui){
   index??=new Map(ui.list().map(x=>[x.w,x]))
   if(Object.hasOwn(title,tab))filter=tab
   show(`<div class="v-library"><div class="spread"><h2>我的词本</h2><div class="actions">${btn('批量收藏','importStars','link')}${btn(icon('down')+' 导出 CSV','exportWords','link')}</div></div>
-   <p class="desc">每组随机练最多 10 词。加练保留原背诵进度，答错加入错词本。</p>
+   <p class="desc">每组抽取最多 10 词。已有待回炉词时优先完成四步背诵，间隔不足会自动补词。</p>
    <div class="v-filters"><select id="v-source" aria-label="选择词单">${Object.entries(title).map(([k,v])=>`<option value="${k}" ${filter===k?'selected':''}>${v}</option>`).join('')}</select>
     <input id="v-find" placeholder="搜索英文、中文或笔记" aria-label="词本搜索"></div>
    <div id="v-booklist"></div></div>`)
@@ -82,7 +82,7 @@ export function makeWordKit(env,ui){
   const today=dateKey(new Date()),term=$('#v-find').value.trim().toLowerCase()
   const accept={
    star:x=>set.has(x.w),mix:x=>mix()[x.w],held:x=>queue[x.w],wrong:x=>cards[x.w]?.wrong,
-   today:x=>cards[x.w]?.learned&&dateKey(new Date(cards[x.w].learned*1000))===today,
+   today:x=>cards[x.w]?.learned&&!cards[x.w].wrong&&dateKey(new Date(cards[x.w].learned*1000))===today,
    due:x=>cards[x.w]?.due&&!cards[x.w].steps?.length&&cards[x.w].due<=Date.now()/1000,
    notes:x=>notes[x.w],core:x=>!x.phrase&&x.freq&&x.level==='必背',phrase:x=>x.phrase
   }[filter]

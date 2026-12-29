@@ -90,7 +90,7 @@ def state():
         scores=rows(c,"select at,id,json_extract(body,'$.score') score from events where kind='成绩' order by id desc limit 12")
         today=one(c,"select count(*) n from events where at>=? and kind='逐句写作'",midnight)['n']
         return jsonify(wrote=today,cards=done,wordVersion=2,wordQueue=word_queue(c),wordKit=get(c,'wordKit',{}),wordMix=word_mix(c),
-          batch=get(c,'batch',[]),plan=get(c,'plan',{}),survey=get(c,'survey',[]),enabled=get(c,'enabled',True),
+          batch=get(c,'batch',[]),plan=get(c,'plan',{}),survey=get(c,'survey',[]),enabled=get(c,'enabled',False),
           next=get(c,'next'),essay=get(c,'writing',{}),model=engine.status(),codex=bool(sync.cli()),scores=scores,
           jobs=rows(c,"select id,kind,at,status,msg,due,tries from jobs where status!='done' or at>? order by id desc limit 60",now()-86400),
           recent=rows(c,'select at,kind,title,id from events order by id desc limit 7'),
