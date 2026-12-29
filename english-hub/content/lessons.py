@@ -1,0 +1,29 @@
+"""Each lesson has one short contextual cloze, one correction and one translation."""
+lessons=[
+('主谓一致','先划掉 of 后的修饰语。the number of 表数量，用单数。a number of 表许多，用复数。','Our club is growing. The number of runners ____ doubled since April.','have|has|are|were','B','The number 作主语，has doubled 表示已翻倍。','The number [of] runners [have] [risen] [since] May.','B','has','我们队的队员人数正在增加。','The number of players on our team is increasing.'),
+('时态','先找时间参照点。since 后写过去的起点，持续到现在用 have 或 has 加过去分词。过去某事发生之前已经完成，用 had 加过去分词。','I joined in 2023. Since then, I ____ over fifty matches.','played|am playing|have played|will play','C','since then 表示从那时至今。','Our coach [has worked] [here] [since] he [leaves] school.','D','left','我从去年开始就住在这里。','I have lived here since last year.'),
+('被动语态','先看主语是否承受动作。主动句的宾语提前时，保留时态，用 be 加过去分词。情态动词后用 be 原形。','The doors are locked. The room will ____ at nine by the guard.','open|be opened|opened|be opening','B','房间由保安打开，will be opened。','The report [must] [be] [finish] [before] Friday.','C','finished','比赛因大雨被推迟了。','The match was put off because of heavy rain.'),
+('非谓语动词','先看前面的动词。suggest、enjoy、avoid 后接 doing，decide、plan 后接 to do，let sb 后接动词原形。','The first bus was full. We decided ____ to the station.','walking|walked|walk|to walk','D','decide to do 表决定做某事。','I [enjoy] [read] [aloud] [after] class.','B','reading','教练建议我们每天练习跑步。','The coach suggested that we practise running every day.'),
+('定语从句','把先行词代回从句。缺主语或宾语，指物用 which 或 that，指人用 who 或 that。缺地点状语才用 where。','She found my bag. She was the student ____ called me last night.','who|which|whose|whom','A','called 缺主语，先行词为人。','The town [where] [we] visited [yesterday] [was] quiet.','A','which 或 that','这是我去年买的那本书。','This is the book that I bought last year.'),
+('名词性从句','宾语从句用陈述语序。缺事物用 what，成分完整且表达是否用 whether 或 if，陈述事实用 that。','The weather may change. I wonder ____ the game will take place.','what|which|whether|whose','C','句子完整，只需引出“是否”。','Please [tell] [me] [where] [is the station].','D','the station is','我不知道他什么时候回来。','I do not know when he will come back.'),
+('状语从句','主句谈将来时，if 条件从句和 when 时间从句通常使用一般现在时。although 与 but 不要同时连接同一对分句。','We are ready for the trip. If it ____ tomorrow, we will stay home.','will rain|rains|rained|has rained','B','条件从句主将从现，it 用 rains。','When he [will arrive], [we] [will] [start] the meeting.','A','arrives','即使下雨，我们也会继续训练。','Even if it rains, we will keep training.'),
+('虚拟语气','现在假设用 if 加过去式，主句 would do。过去假设用 if 加 had done，主句 would have done。先确定假设指哪段时间。','I missed the train yesterday. If I had left earlier, I ____ it.','catch|will catch|would have caught|have caught','C','过去没有赶上，用 would have caught。','If [I] [were] you, I [will] [accept] the offer.','C','would','如果我是你，我会多读英语。','If I were you, I would read more English.'),
+('比较结构','越……越……对应 the 加比较级的两个分句。可数数量少用 fewer，不可数用 less。倍数放在 as … as 前面。','Practice made a difference. The more he trained, the ____ mistakes he made.','less|few|little|fewer','D','mistakes 是可数复数，数量更少用 fewer。','The [harder] you [work], the [good] your results [will be].','C','better','你读得越多，理解得就越好。','The more you read, the better you understand.'),
+('倒装与强调','否定短语置于句首时，主句助动词移到主语前。强调句用 It is 或 was … that，去掉外框后句子仍完整。','I learned a lesson. Not until I lost the race ____ the importance of rest.','I realized|did I realize|I did realize|did I realized','B','Not until 前置，主句部分倒装，did 后用原形。','It [was] [yesterday] [when] we [met] at the gate.','C','that','直到昨天我才知道这个消息。','Not until yesterday did I hear the news.'),
+('词性与副词','看空格修饰谁。形容词通常修饰名词，或置于 feel、seem 等系动词后。修饰实义动词用副词。','No one missed a step. The teacher explained the task ____.','clear|clearly|clearness|clearing','B','修饰 explained 用副词。','He [spoke] [slow] [so that] we [could] understand him.','B','slowly','请仔细检查你的答案。','Please check your answers carefully.'),
+('介词与搭配','记完整用法。look forward to doing 与 be used to doing 里的 to 是介词。used to do 表过去常常做。prevent sb from doing 表阻止。','Our visit is next week. I am looking forward to ____ the museum.','visit|visited|visiting|be visiting','C','look forward to 后接名词或动名词。','She [is] [used to] [get] up [early].','C','getting','我期待着再次见到你。','I look forward to seeing you again.'),
+('词义辨析','spend 的主语是人，常用 spend time doing。cost 的主语是物。pay for 表为某物付费。It takes sb time to do 表做某事耗时。','The new track is near my house. It ____ me ten minutes to walk there.','pays|spends|takes|costs','C','It takes someone time to do 是固定句型。','I [spent] two hours [to finish] [the] report [yesterday].','B','finishing','我每天花半小时复习单词。','I spend half an hour reviewing words every day.'),
+('名词与代词','information、advice、progress 不可数，具体数量用 pieces of 等。代词先找先行词，再核对单复数和所属关系。','The guide was helpful. She gave us ____ about the trip.','an advice|many advices|some advice|a few advices','C','advice 不可数，可以用 some 修饰。','[Both] players [put] on [his] shoes [before] the race.','C','their','老师给了我两条有用的建议。','My teacher gave me two useful pieces of advice.')]
+topics=[
+('How to Make Good Use of Feedback','说说怎样利用反馈。举例说明你如何把建议变成下一次行动。','A score can tell us …'),
+('Learning from a Lost Game','写一次失利、原因和你之后的改变。','I still remember the day when …'),
+('A Small Change in My Daily Routine','介绍一次习惯调整、困难和效果。','I used to …'),
+('Should Students Use AI for Homework?','表明立场，讨论利弊，提出使用边界。','In my view, students should …'),
+('An Application for a Volunteer Position','以 Li Hua 的身份给校园运动会组委会写信，说明目的、经验与可工作时间。','Dear Sir or Madam, I am writing to …'),
+('Why Public Libraries Still Matter','用具体经历解释图书馆的价值并提建议。','A library offers more than …'),
+('How to Balance Study and Training','指出冲突，举出两个做法并说明效果。','For a student athlete, …'),
+('Is It Better to Study Alone or in a Group?','比较两种学习方式，说明选择，举例支持。','Some students prefer …'),
+('A Letter of Thanks','以 Li Hua 的身份给老师写一封感谢信，讲清帮助、影响和下一步计划。','Dear Mr Wang, I am writing to thank you for …'),
+('The Value of Small Acts of Kindness','用一件小事说明善意如何改变人与人之间的关系。','A small act of kindness can …')]
+guides=['用一两句引入话题，表明你的观点或写信目的。','说明原因或背景，给出一个明确细节。','举一个具体例子，写明时间、人物和遇到的问题。','讲清你采取的行动，写出动作和结果。','联系题目，解释这个例子能说明什么。','给出下一步做法，回应开头。信件记得加落款。']
+

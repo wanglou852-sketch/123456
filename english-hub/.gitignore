@@ -1,0 +1,11 @@
+data/
+runtime/
+__pycache__/
+*.pyc
+tests/*.log
+tests/*.json
+tests/*.png
+tests/*.pdf
+tests/*.txt
+tests/web/
+tests/tmp/

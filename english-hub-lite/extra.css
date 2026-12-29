@@ -1,0 +1,40 @@
+#printout{display:none}
+.split.lesson{grid-template-columns:minmax(220px,1fr) minmax(0,2.3fr)}
+.lesson .narrow{padding:12px}
+.opt:disabled{opacity:1;cursor:default}
+#clock{font:600 18px/1.2 Consolas,monospace;color:#006858}
+.sticky{gap:10px}
+.avatar{font-size:13px;font-weight:700}
+.feedback,.answer,.en,.line{overflow-wrap:anywhere}
+#modal .line strong{display:block;min-width:85px}
+#writing summary{line-height:1.8}
+#writing .answer{line-height:1.9}
+@media(max-width:760px){.split.lesson{grid-template-columns:1fr}.lesson .narrow{max-height:190px;overflow:auto}.answer-grid{grid-template-columns:repeat(7,1fr)}}
+@page{
+ size:A4;margin:16mm 17mm 18mm;
+ @bottom-center{content:"逐分英语  0.5       ·       " counter(page) "  /  " counter(pages);font:9pt "Microsoft YaHei",sans-serif;color:#666}
+}
+@media print{
+ body{background:#fff;color:#111;--side:0px}
+ #sidebar,header,#toast,dialog,.actions,.tabs,button{display:none!important}
+ #page{margin:0;max-width:none}
+ .card{box-shadow:none;break-inside:avoid}
+ body:has(#printout article) main{display:none}
+ #printout{display:block;color:black;font:11pt/1.34 "Times New Roman",SimSun,"Microsoft YaHei",serif}
+ #printout article+article:not(.join){break-before:page}
+ #printout h1{text-align:center;font-size:17pt;letter-spacing:1pt;margin:0 0 2mm}
+ #printout h2{font-size:13pt;border-bottom:1pt solid #222;padding:0 0 1.5mm;margin:0 0 3mm;break-after:avoid}
+ #printout p{margin:0 0 4mm;text-align:center;font-size:10.5pt}
+ #printout .pass{white-space:pre-line;text-align:justify}
+ #printout .item{margin:3.1mm 0 0;break-inside:avoid;white-space:pre-line}
+ #printout .options{display:grid;grid-template-columns:1fr 1fr;column-gap:4mm;margin-top:1mm}
+ #printout .options.single,#printout .options.single span{display:block}
+ #printout .item.cloze{display:grid;grid-template-columns:8mm 1fr;margin-top:1.25mm}
+ #printout article:has(.cloze) .pass{line-height:1.25;margin-bottom:3mm}
+ #printout article:first-child .pass{line-height:1.27}
+ #printout .options.four{grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
+ #printout .blank{height:8.8mm;border-bottom:.5pt solid #999}
+ #printout .wordbank{display:grid;grid-template-columns:repeat(5,1fr);gap:2mm;border:.6pt solid #444;padding:2.5mm;margin:4mm 0}
+ #printout .join{margin-top:7mm}
+ #printout sup{font:bold 8pt Arial;padding:0 2px}
+}
