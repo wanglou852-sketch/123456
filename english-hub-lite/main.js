@@ -128,5 +128,5 @@ document.addEventListener('click',async e=>{
  try{await actions[key](el.dataset.v)}catch(err){console.error(err);toast(err.message)}finally{el.disabled=false}
 })
 window.addEventListener('hashchange',route)
-loadState().then(route).catch(e=>{page('载入失败　'+esc(e.message));console.error(e)})
+loadState().then(upgradeWords).then(route).catch(e=>{page('载入失败　'+esc(e.message));console.error(e)})
 

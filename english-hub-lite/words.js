@@ -1,64 +1,74 @@
 let quiz=[],answers=[]
 const incorrect=()=>B.words.filter(x=>state.cards[x.w]?.wrong)
 const dueWords=()=>B.words.filter(x=>isDue(state.cards[x.w]))
-function updateCard(w,ok,spelling,fuzzy=false,old=state.cards[w]||{},cycle=false,wrongReview=false){
- const streak=ok?(old.streak||0)+1:0
- const first=ok&&!old.learned&&(cycle||wordMap.get(w).phrase&&!wrongReview)
- const learned=old.learned||(first?now():0)
- const delay=ok?[1,2,4,7,15,30][first?0:Math.min(5,streak-1)]*86400:fuzzy?1800:300
- const wrong=fuzzy?!!old.wrong:!ok||!!old.wrong&&(!(spelling||wrongReview)||streak<2)
- return ['cards',w,{...old,w,learned,misses:(old.misses||0)+Number(!ok&&!fuzzy&&!cycle),streak,
-   due:ok&&!learned?0:now()+delay,seen:now(),wrong}]
-}
-// Old unfinished first-step skips become waiting cards without overwriting their answers.
-function offlineQueue(){
- return state.options.wordQueue??Object.fromEntries(Object.values(state.cards)
-  .filter(c=>c.steps?.[0]?.selectedText==='不认识').map(c=>[c.w,{gap:3,seen:[],times:1,at:0}]))
+function offlineQueue(){return state.options.wordQueue||{}}
+async function upgradeWords(){
+ if(state.options.wordVersion===2)return
+ const held=structuredClone(offlineQueue()),changes=[]
+ for(const old of Object.values(state.cards)){
+  const miss=old.steps?.find(s=>s.rating==='forget'||s.selectedText==='不认识')
+  if(miss){
+   const slot=held[old.w]??={at:0,times:1}
+   Object.assign(slot,{training:miss.training,selectedText:miss.selectedText})
+  }
+  if(!held[old.w])continue
+  const card={...old,wrong:true,streak:0,due:0}
+  if(old.steps)held[old.w].prior=old.steps
+  delete card.steps
+  changes.push(['cards',old.w,card])
+ }
+ for(const slot of Object.values(held))Object.assign(slot,{seen:[],gap:retryGap})
+ await commit([...changes,['options','wordQueue',held],['options','wordVersion',2]])
 }
 function wordChanges(w,answer,old={},queue=structuredClone(offlineQueue())){
- let {rating,training,typed,selectedText,wrongReview,quick}=answer
- const spell=training==='spell',cycle=!quick&&!spell&&!wrongReview&&!wordMap.get(w).phrase
- const held=queue[w],steps=held?[]:old.steps||[]
- if(quick){
-  const ok=rating==='know'
-  const card={w,learned:0,due:0,streak:0,wrong:false,misses:0,...old,seen:now()}
-  if(!ok)Object.assign(card,{misses:card.misses+1,wrong:true,streak:0,due:now()+300})
-  return [['cards',w,card],event('词本练习',w,{value:spell?typed:ok,ok,rating,training,selectedText,due:card.due})]
- }
+ let {rating,training,typed,selectedText='',wrongReview,quick,letter='',cycle}=answer
+ const spell=training==='spell',prior=queue[w],steps=old.steps||[],head=retryHead(queue)
+ const card={w,learned:0,due:0,streak:0,wrong:false,misses:0,...old,seen:now()}
+ if(prior&&(!cycle||head!==w)||head&&head!==w&&(cycle||quick||wrongReview||spell))throw Error('回炉顺序已变化，请刷新后继续')
  if(wrongReview&&!spell&&!old.wrong)throw Error('该词已移出错词本，请刷新')
- if(cycle){
-  const defer=training==='defer'||(training==='pick'&&selectedText==='不认识')
-  if(defer)training='pick'
-  if(training!==wordFlow[steps.length])throw Error('词卡进度已变化，请刷新后继续')
-  const updates=[]
-  if(training==='pick'){
-   for(const [other,slot] of Object.entries(queue)){
-    if(other!==w&&slot.seen.length<slot.gap&&!slot.seen.includes(w))slot.seen.push(w)
-   }
-   updates.push(['options','wordQueue',queue])
-   if(defer){
-    queue[w]={gap:state.options.wordKit?.gap||3,seen:[],times:(held?.times||0)+1,at:Date.now()}
-    return [...updates,['cards',w,{w,learned:0,...old,misses:(old.misses||0)+1,due:0,streak:0,wrong:true,seen:now()}]]
-   }
-   delete queue[w]
-  }
-  const missed=steps.some(s=>s.rating==='forget')
-  if(rating==='forget'&&!missed)old={...old,misses:(old.misses||0)+1,wrong:true,streak:0}
-  const step={training,rating,selectedText}
-  if(held){step.skips=held.times;if(old.steps)step.prior=old.steps}
-  const answers=steps.concat(step)
-  if(answers.length<wordFlow.length){
-   return [...updates,['cards',w,{w,learned:0,due:0,streak:0,wrong:false,misses:0,...old,seen:now(),steps:answers}]]
-  }
-  if(missed)rating='forget'
-  training='cycle'
-  const change=updateCard(w,rating==='know',false,rating==='fuzzy',old,true)
-  delete change[2].steps
-  return [change,event('背词',w,{value:rating==='know',ok:rating==='know',rating,training,steps:answers,due:change[2].due})]
+ if(cycle&&wordFlow[steps.length]!== (training==='gap'?'reverse':training))throw Error('词卡进度已变化，请刷新后继续')
+ if(spell){
+  selectedText=String(typed||'').slice(0,250)
+  rating=selectedText.trim().toLowerCase().replace(/\s+/g,' ')===w?'know':'forget'
  }
- const ok=rating==='know',value=spell?typed:ok
- const change=updateCard(w,ok,spell,rating==='fuzzy',old,false,wrongReview)
- return [change,event(spell?'拼写':wrongReview?'错词复习':'背词',w,{value,ok,rating,training,selectedText,due:change[2].due})]
+ const step={training,rating,selectedText,letter}
+ const kind=cycle?'背词':quick?'词本练习':spell?'拼写':wrongReview?'错词复习':'词量错词'
+ const changes=[['cards',w,card],['options','wordQueue',queue]]
+ function advance(passed){
+  for(const [other,slot] of Object.entries(queue)){
+   if(other===w)continue
+   if(passed&&slot.seen.length<retryGap&&!slot.seen.includes(w))slot.seen.push(w)
+   if(prior||passed)slot.interleave=!!prior
+  }
+ }
+ if(rating!=='know'){
+  advance(false)
+  const at=Math.max(Date.now(),...Object.values(queue).map(t=>t.at+1))
+  const slot=queue[w]={...step,gap:retryGap,seen:[],times:(prior?.times||0)+1,at,errorTime:now()}
+  Object.assign(card,{misses:card.misses+1,due:0,wrong:true,streak:0})
+  delete card.steps
+  changes.push(event(kind,w,{...step,ok:false,retry:'waiting',attempt:slot.times,errorTime:slot.errorTime,
+   steps:[...(cycle?steps:[]),step],due:0}))
+  return changes
+ }
+ const log={...step,ok:true}
+ if(cycle){
+  card.steps=steps.concat(step)
+  if(card.steps.length<wordFlow.length)return changes
+  Object.assign(log,{training:'cycle',steps:card.steps})
+  if(prior)Object.assign(log,{retry:'passed',attempt:prior.times,after:prior.seen})
+  delete card.steps
+  delete queue[w]
+  advance(true)
+ }
+ const first=cycle&&!card.learned
+ if(first)card.learned=now()
+ if(!quick&&!card.steps){
+  card.streak=first||prior?1:card.streak+1
+  card.due=card.learned?now()+[1,2,4,7,15,30][Math.min(5,card.streak-1)]*86400:0
+ }
+ if(cycle||!quick&&card.streak>=2)card.wrong=false
+ return [...changes,event(kind,w,{...log,due:card.due})]
 }
 // Existing backups stored only the selected label. Do not guess between synonyms.
 function localMix(){
@@ -115,7 +125,7 @@ async function saveWord(w,answer){
 const localKit=()=>state.options.wordKit||{}
 async function customizeWords({op,gap,auto,exam,w,note,words}){
  const kit=structuredClone(localKit())
- if(op==='preferences')Object.assign(kit,{gap,auto,exam})
+ if(op==='preferences')Object.assign(kit,{gap:5,auto,exam})
  if(op==='add')kit.star=[...new Set([...(kit.star||[]),...words])]
  if(op==='remove')kit.star=(kit.star||[]).filter(v=>!words.includes(v))
  if(op==='note'){
@@ -134,7 +144,8 @@ function test(){
 function startQuiz(){
  quiz=[];answers=[]
  for(let i=0;i<8;i++){
-  const band=vocab.slice(i*500,i*500+500)
+  const band=vocab.slice(i*500,i*500+500).filter(x=>!offlineQueue()[x.w]&&!state.cards[x.w]?.steps)
+  if(band.length<10)throw Error('请先完成待回炉词，再做词量测试')
   for(const x of sample(band,10)){
    const opts=new Set([x.zh])
    for(const d of shuffle(band)){
@@ -155,14 +166,20 @@ async function quizAnswer(v){
  answers.push(+v)
  if(answers.length<80)return drawQuiz()
  let right=0,skip=0,changes=[]
+ const queue=structuredClone(offlineQueue())
  quiz.forEach((q,i)=>{
   q.value=answers[i]
   if(q.value===q.ans)right++
-  else {if(q.value===-1)skip++;changes.push(updateCard(q.w,false,false))}
+  else {
+   if(q.value===-1)skip++
+   const miss=wordChanges(q.w,{training:'pick',rating:'forget',letter:'ABCD'[q.value]||'',
+    selectedText:q.opts[q.value]||'不认识'},state.cards[q.w],queue)
+   changes.push(...miss.filter(([tab])=>tab!=='options'))
+  }
  })
  const n=Math.round(Math.max(0,right-(80-skip-right)/3)*50)
  const log=event('词量测试','约 '+n+' / 4,000 词形',{right,skip,quiz})
- await commit([...changes,log])
+ await commit([...changes,['options','wordQueue',queue],log])
  page(heading('识词估算','本次答对 '+right+' 题，不认识 '+skip+' 题。')+'<div class="card"><div class="score">'+n+' / 4,000 词形</div><p class="bottom">结果已保存，适合定期对比。</p><div class="actions">'+go('练习错词','words/wrong','primary')+btn('本次详情','detail','',log[1])+'</div></div>')
 }
 const wordActions={...trainer.actions,startQuiz,prevQuiz:()=>{answers.pop();drawQuiz()},quizAnswer}

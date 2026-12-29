@@ -76,12 +76,13 @@ function checkBackup(raw){
    if(tab==='options'){
     const object=v=>v&&typeof v==='object'&&!Array.isArray(v)
     if(k==='daily'){if(![10,20,30,40,50].includes(x))problem()}
+    else if(k==='wordVersion'){if(x!==2)problem()}
     else if(k==='wordQueue'){
      if(!object(x))problem()
      for(const [w,t] of Object.entries(x)){
-      if(!wordMap.has(w)||wordMap.get(w).phrase||![2,3,5].includes(t.gap)||!Number.isSafeInteger(t.times)||t.times<1||
+      if(!wordMap.has(w)||![2,3,5].includes(t.gap)||!Number.isSafeInteger(t.times)||t.times<1||
          !Number.isFinite(t.at)||!Array.isArray(t.seen)||t.seen.length>t.gap||new Set(t.seen).size!==t.seen.length||
-         t.seen.some(v=>v===w||!wordMap.has(v)||wordMap.get(v).phrase))problem()
+         t.seen.some(v=>v===w||!wordMap.has(v))||t.interleave!==undefined&&typeof t.interleave!=='boolean')problem()
      }
     }else if(k==='wordMix'){
      if(!object(x))problem()
@@ -96,8 +97,8 @@ function checkBackup(raw){
     }else problem()
    }
    if(tab==='cards'&&(!wordMap.has(k)||x.w!==k||![x.due,x.learned,x.misses,x.streak].every(Number.isFinite)))problem()
-   if(tab==='cards'&&x.steps!==undefined&&(wordMap.get(k).phrase||!Array.isArray(x.steps)||x.steps.length>2||
-      x.steps.some((s,i)=>s.training!==wordFlow[i]||!['know','forget'].includes(s.rating)||typeof s.selectedText!=='string')))problem()
+   if(tab==='cards'&&x.steps!==undefined&&(!Array.isArray(x.steps)||x.steps.length>3||
+      x.steps.some((s,i)=>(s.training==='gap'?'reverse':s.training)!==wordFlow[i]||!['know','forget'].includes(s.rating)||typeof s.selectedText!=='string')))problem()
    if(tab==='drafts'&&(String(+k)!==k||!B.topics[+k]||typeof x!=='string'))problem()
    if(tab==='papers'||tab==='records'){
     if(!Number.isSafeInteger(x.id)||String(x.id)!==k||!Number.isFinite(x.at))problem()
@@ -134,6 +135,7 @@ async function restore(){
  try{changes=checkBackup(await f.text())}catch{throw Error('无法识别备份，请选择 0.5 版导出的 JSON 文件')}
  if(!confirm('导入后将替换当前浏览器中 0.5 版的进度。确认已备份当前记录并继续？'))return
  await commit(changes,true)
+ await upgradeWords()
  jump('home');toast('学习进度已恢复')
 }
 function dataPage(){
@@ -141,7 +143,7 @@ function dataPage(){
  '<div class="split"><div><div class="card"><h2>学习备份</h2><p class="desc">进度保存在当前浏览器。换电脑、移动文件或清理浏览器数据前，请先下载备份。直接分享原始 HTML 不会带上你的记录。</p>'+
  '<div class="rule top bottom">'+Object.keys(state.cards).length+' 条词卡　·　'+Object.keys(state.records).length+' 条记录　·　'+allPapers().length+' 套试卷</div>'+btn(icon('down')+' 下载 JSON 备份','backup','primary')+
  '<hr><h3>从备份恢复</h3><p class="desc bottom">只导入自己保存的 0.5 版备份。确认后会替换当前进度。</p><input id="backupFile" type="file" accept=".json">'+btn('导入备份','restore','top')+'</div></div>'+
- '<div><div class="card"><h2>每天计划背几个新词？</h2><div class="actions">'+[10,20,30,40,50].map(n=>btn(n+' 词','goal',n===goal()?'sel':'',n)).join('')+'</div><p class="desc top">先复习到期词，再学新词。目标可随时调整。</p></div>'+
+ '<div><div class="card"><h2>每天计划背几个新词？</h2><div class="actions">'+[10,20,30,40,50].map(n=>btn(n+' 词','goal',n===goal()?'sel':'',n)).join('')+'</div><p class="desc top">按积压量穿插到期词，优先完成五词回炉。目标可随时调整。</p></div>'+
  '<div class="card top"><h2>关于轻量版</h2><p class="desc">打开网页即可离线练习。题目来自内置原创题库，模拟卷参照近年卷型。同一材料可能重复。</p><p class="desc">单词和词组参考历年真题统计，拓展词及部分音标取自 ECDICT（MIT）。考频按原始词形统计。</p></div></div></div>')
 }
 
