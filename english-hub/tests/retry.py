@@ -69,6 +69,20 @@ with s.db() as c:
     assert first['letter']=='C' and first['errorTime'] and first['selectedText']=='choice'
     assert first['ms']==2600 and len(first['steps'])==4
     assert s.json.loads(log[-1]['body'])['after']==fill
+# An explicit "unknown" ends the round even if an older intro client sent True.
+skip=answer('help','intro',feedback='unknown')
+assert not skip['ok'] and not skip['current']['learned'] and 'steps' not in skip['current']
+assert skip['wordQueue']['help']['selectedText']=='不认识' and skip['batch'].count('help')==1
+for w in fill:complete(w)
+assert complete('help')['current']['status']=='待复习'
+with s.db(True) as c:
+    r=s.card(c,'help','learn',False,training='pick',selected='不认识',
+             feedback='unknown',options=['help','time','people','truck'])
+    slot=r['wordQueue']['help']
+    assert not slot['letter'] and not slot['confused'] and slot['seen']==[]
+    assert r['current']['status']=='待回炉' and r['batch'].count('help')==1
+for w in fill:complete(w)
+assert not complete('help')['wordQueue']
 clock=s.now()
 s.now=lambda:clock
 fast=complete('decision')['current']

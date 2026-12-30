@@ -15,7 +15,8 @@ export function wordLogHtml(b,zh){
  const stats=mem?'<p class="rule">记忆强度 '+Number(mem.before)+' → '+Number(mem.after)+'　'+esc(mem.status)+'　累计失误 '+Number(mem.misses)+' 次</p>':''
  const rows=(b.steps||[b]).map(s=>line(esc(prompts[s.training]||'历史记录'),
    esc((s.letter?s.letter+' · ':'')+(s.selectedText||s.value||''))+(s.ms?'　'+(s.ms/1000).toFixed(1)+' 秒':'')+
-   (s.feedback&&s.training!=='intro'?'　'+esc(familiarity[s.feedback]):''),
+   (s.feedback&&s.training!=='intro'&&s.selectedText!==familiarity[s.feedback]?'　'+esc(familiarity[s.feedback]):''),
+   s.feedback==='unknown'&&s.rating==='forget'&&!s.letter?tag('已跳过','warm'):
    s.training==='intro'?tag('自评','gray'):s.rating==='forget'?tag('错误','warm'):tag('正确'))).join('')
  return tag(title,b.ok?'':'warm')+'<p>'+esc(zh)+'</p>'+stats+rows+(b.due?'<p>当次计划复习时间　'+stamp(b.due)+'</p>':'')
 }
@@ -298,7 +299,7 @@ export function makeTrainer(env){
    return header+'<div class="word v-intro"><h1 lang="en">'+esc(display(x.w))+'</h1>'+soundRow(x)+'</div>'+
     '<div class="v-meaning">'+esc(x.pos+' '+x.brief)+'</div>'+useCase(x,example)+
     '<div class="v-sample v-intro-ex"><div lang="en">'+sampleText(example)+'</div><div class="muted">'+esc(example.zh)+'</div></div>'+
-    '<div class="v-feedback"><b>你对这个词有多熟悉？</b><small>自评会影响复习时间，三道题都要做</small></div>'+
+    '<div class="v-feedback"><b>你对这个词有多熟悉？</b><small>点「不认识」直接跳过，隔 5 个词再练</small></div>'+
     '<div class="v-votes">'+Object.entries(familiarity).map(([k,v])=>btn(v,'selfRate','',k)).join('')+'</div>'
   }
   const cn=method==='pick'||method==='audio'||interpret
@@ -324,7 +325,7 @@ export function makeTrainer(env){
   const status=card.status||'未学习',strength=card.strength||0
   const info=x.freq?'真题词频 '+x.freq+' 次 · '+yearsLabel(x.years):'拓展词 · 高考 / 四级'
   const wait=order.map(w=>'<div class="v-countdown"><b>'+esc(w===x.w?'本词':display(w))+'</b><span>'+(w===x.w?'回炉中':retryLabel(queue[w]))+'</span></div>').join('')
-  const last=notice?'<div class="v-reminder" role="status"><small>'+prompts[notice.method]+' · 正确答案 '+notice.letter+'</small><div><b>'+esc(display(notice.x.w))+'</b> '+esc(notice.x.brief)+'</div></div>':''
+  const last=notice?'<div class="v-reminder" role="status"><small>'+(notice.skipped?'已跳过 · 待回炉':prompts[notice.method]+' · 正确答案 '+notice.letter)+'</small><div><b>'+esc(display(notice.x.w))+'</b> '+esc(notice.x.brief)+'</div></div>':''
   const batch=env.batch()
   return '<aside class="study-side"><div class="card session-card"><div class="spread"><h2>本组进度</h2><b>'+round.passed.size+' / '+round.items.length+'</b></div>'+
    bar(round.passed.size/Math.max(1,round.items.length)*100)+
@@ -369,14 +370,14 @@ export function makeTrainer(env){
   const t=turn,r=round,root=$('#practice')
   if(!t||!root||t.busy||t.saved)return
   const {x,method,choices,quick,interpret,scene}=t
-  const intro=method==='intro'
-  if(intro?!familiarity[feedback]:!choices[pick])return
-  const chosen=choices[pick],ok=intro||chosen===x
-  const selectedText=intro?familiarity[feedback]:method==='pick'||method==='audio'||interpret?chosen.brief:chosen.w
+  const intro=method==='intro',skipped=feedback==='unknown'
+  if(intro?!familiarity[feedback]:!skipped&&!choices[pick])return
+  const chosen=choices[pick],ok=!skipped&&(intro||chosen===x)
+  const selectedText=intro||skipped?familiarity[feedback]:method==='pick'||method==='audio'||interpret?chosen.brief:chosen.w
   const ms=Math.max(1,Math.min(3600000,Math.round(performance.now()-t.started-t.pause)))
   const answer={training:method,rating:ok?'know':'forget',cycle:!quick,quick:!!quick,
-   feedback:feedback||t.feedback||'',scene,ms,selectedText,letter:intro?'':LETTERS[pick],
-   options:intro?undefined:choices.map(y=>y.w),confused:ok?undefined:chosen.w}
+   feedback:feedback||t.feedback||'',scene,ms,selectedText,letter:chosen?LETTERS[pick]:'',
+   options:intro?undefined:choices.map(y=>y.w),confused:ok?undefined:chosen?.w}
   t.busy=true
   try{await env.save(x.w,answer)}catch(e){t.busy=false;throw e}
   if(t!==turn||!root.isConnected)return
@@ -384,7 +385,7 @@ export function makeTrainer(env){
   if(!ok){
    r.missed.add(x.w);r.passed.delete(x.w)
    r.history.push(x.w)
-   r.notice={x,method,letter:LETTERS[choices.indexOf(x)]}
+   r.notice={x,method,skipped,letter:LETTERS[choices.indexOf(x)]}
    turn=null
    next()
    return
@@ -397,7 +398,10 @@ export function makeTrainer(env){
  const actions={...toolbox.actions,
   wordMode:v=>jump('words/'+v),context,dict:v=>{dictionary(+v);scrollTo(0,0)},
   beginWrong:()=>begin(wrong(),'',true),oneWord:v=>begin([byWord.get(v)],'',true),
-  selfRate:v=>submit(null,v),adjust:v=>{if(!turn.busy&&!turn.saved){turn.feedback=v;draw()}},
+  selfRate:v=>submit(null,v),adjust:v=>{
+   if(v==='unknown')return submit(null,v)
+   if(turn&&!turn.busy&&!turn.saved){turn.feedback=v;draw()}
+  },
   pickWord:v=>submit(+v),nextWord:next,sound:()=>say(turn.x.w,env)}
  window.addEventListener('hashchange',silence)
  document.addEventListener('visibilitychange',()=>{

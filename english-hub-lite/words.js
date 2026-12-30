@@ -73,7 +73,8 @@ function wordChanges(w,answer,old={},queue=structuredClone(offlineQueue())){
  if(prior&&(!cycle||head!==w)||head&&head!==w&&(cycle||quick))throw Error('回炉顺序已变化，请刷新后继续')
  const path=trainingPath(card,prior)
  if(cycle&&training!==path[steps.length])throw Error('词卡进度已变化，请刷新后继续')
- const ok=training==='intro'||(options?options[LETTERS.indexOf(letter)]===w:answer.rating==='know')
+ const skipped=cycle&&feedback==='unknown'&&!letter
+ const ok=!skipped&&(training==='intro'||(options?options[LETTERS.indexOf(letter)]===w:answer.rating==='know'))
  const step={training,rating:ok?'know':'forget',selectedText,letter,at:ts,ms,feedback,scene,confused,options}
  const kind=cycle?'背词':quick?'词本练习':'词量错词'
  const changes=[['cards',w,card],['options','wordQueue',queue]]

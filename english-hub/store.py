@@ -185,14 +185,18 @@ def card(c,w,mode,value,rating=None,training=None,selected='',confused=None,lett
             raise ValueError('词卡进度已变化，请刷新后继续')
     if feedback not in (*FAMILIARITY,''):raise ValueError('请重新选择熟悉度')
     if training=='intro' and not feedback:raise ValueError('请先选择熟悉度')
-    ok=training=='intro' or value is True
+    skipped=cycle and feedback=='unknown' and not letter
+    ok=not skipped and (training=='intro' or value is True)
+    if skipped:
+        selected,confused='不认识',None
     if options is not None:
         if not isinstance(options,list) or len(options)!=4 or len(set(options))!=4 or w not in options or any(k not in INDEX for k in options):
             raise ValueError('选项已变化，请刷新题目')
-        if letter not in ('A','B','C','D'):raise ValueError('请选择 A 到 D')
-        chosen=options['ABCD'.index(letter)]
-        ok=chosen==w
-        confused=None if ok else chosen
+        if not skipped:
+            if letter not in ('A','B','C','D'):raise ValueError('请选择 A 到 D')
+            chosen=options['ABCD'.index(letter)]
+            ok=chosen==w
+            confused=None if ok else chosen
     step=dict(training=training,at=ts,ms=max(0,min(int(ms),3600000)),rating='know' if ok else 'forget',
               selectedText=str(selected)[:250],letter=letter if letter in ('A','B','C','D') else '',
               feedback=feedback,scene=str(scene)[:80],confused=confused if confused in INDEX else None)

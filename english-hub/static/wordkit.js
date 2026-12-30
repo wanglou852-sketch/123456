@@ -17,7 +17,7 @@ export function makeWordKit(env,ui){
    <p class="muted">单词和词组合计，0 表示只复习。复习积压时会自动减少新词。</p>
    <label>看到英文时自动发音<input type="checkbox" id="v-auto" ${auto?'checked':''}></label>
    <label>英文使用试卷字体 Times New Roman<input type="checkbox" id="v-exam" ${exam?'checked':''}></label>
-   <p class="muted">A–D 或 1–4 选答案，P 发音，Enter 继续。自评不会跳过测试。</p>
+   <p class="muted">A–D 或 1–4 选答案，P 发音，Enter 继续。点「不认识」直接跳过并加入回炉。</p>
    <div class="actions top">${btn('保存设置','saveWordPrefs','primary')}</div></div>`)
  }
  async function saveWordPrefs(){
