@@ -2,16 +2,15 @@ import {$,esc,icon,btn,go,bar,heading,page,api,state as S,refresh} from './ui.js
 import {makeTrainer} from './recall.js'
 
 const trainer=makeTrainer({
- words:()=>S.info.words,cards:()=>S.cards,goal:()=>S.s.plan.daily||30,
+ words:()=>S.info.words,cards:()=>S.cards,goal:()=>S.s.wordKit?.daily??S.s.plan.daily??30,
  method:()=>S.s.plan.method||'间隔复习',batch:()=>S.s.batch.length,
  context:w=>api('context',{w}),
  audio:w=>new Audio('/api/pronounce?w='+encodeURIComponent(w)),
  held:()=>S.s.wordQueue||{},mix:()=>S.s.wordMix||{},kit:()=>S.s.wordKit||{},
  async customize(data){S.s.wordKit=await api('wordKit',data)},
- async save(w,{rating,training,typed,selectedText,wrongReview,quick,confused,letter,cycle}){
-  if(S.s.wordVersion!==2)throw Error('背词服务已更新，请重启逐分英语并刷新页面')
-  const spelling=training==='spell'
-  const card=await api('word',{w,mode:cycle?'learn':quick?'quick':spelling?'spell':wrongReview?'wrong':'learn',value:spelling?typed:rating==='know',rating,training,selectedText,confused,letter})
+ async save(w,answer){
+  if(S.s.wordVersion!==3)throw Error('背词服务已更新，请重启逐分英语并刷新页面')
+  const card=await api('word',{w,...answer,mode:answer.cycle?'learn':'quick',value:answer.rating==='know'})
   if(card.confused)(S.s.wordMix??={})[w]=card.confused
   // Update the visible counters from the committed response without another HTTP round trip.
   if(card.current){S.cards[w]=card.current;S.s.batch=card.batch;S.s.wordQueue=card.wordQueue||{}}

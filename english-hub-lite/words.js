@@ -2,73 +2,112 @@ let quiz=[],answers=[]
 const incorrect=()=>B.words.filter(x=>state.cards[x.w]?.wrong)
 const dueWords=()=>B.words.filter(x=>isDue(state.cards[x.w]))
 function offlineQueue(){return state.options.wordQueue||{}}
+function scheduleLocal(card,ts,steps,passed,retry,full){
+ const day=86400,prev=card.lastPass||0,last=card.lastRound||0
+ const elapsed=last?Math.max(0,ts-last):0
+ const recent=!!card.lastError&&ts-card.lastError<day*2
+ const feedback=steps.filter(s=>s.feedback).at(-1)?.feedback||''
+ const times=steps.filter(s=>s.training!=='intro').map(s=>s.ms||0)
+ const ms=Math.floor(times.reduce((a,b)=>a+b,0)/Math.max(1,times.length))
+ const speed=ms>0&&ms<=4000?1:ms>=10000?-1:0
+ const before=card.strength||0,misses=card.misses,priorInterval=card.interval||0
+ card.lastRound=ts
+ if(!passed){
+  Object.assign(card,{strength:Math.max(0,before-32-Math.min(15,Math.floor(elapsed/day))),days:0,contexts:[],
+   streak:0,lastError:ts,wrong:true,misses:misses+1,interval:0,due:0,status:'待回炉'})
+ }else if(full){
+  const separate=!prev||ts-prev>=43200&&dateOf(ts)!==dateOf(prev)
+  const days=(card.days||0)+Number(!card.days||separate)
+  const contexts=[...new Set([...(card.contexts||[]),steps.at(-1).scene||'cloze'])]
+  const streak=card.streak+1,vote=({known:1,unsure:-2,unknown:-3})[feedback]||0
+  const gain=(separate||!before?23:2)+Math.min(4,streak)+speed*3+vote
+  const penalty=Math.min(6,misses)+Number(recent)*4+Math.min(10,Math.max(0,Math.floor(elapsed/day)-Math.floor(priorInterval/day)))
+  const strength=Math.min(days===1?45:100,Math.max(5,before+Math.max(1,gain-penalty)))
+  const stable=days>=4&&contexts.length>=2&&strength>=78&&!recent&&speed>=0&&vote>=0
+  const status=stable?'已掌握':days>=2&&strength>=42&&!retry?'较熟悉':'待复习'
+  const pace=100+speed*16+vote*5-Math.min(20,misses*3)-Number(recent)*25+Math.min(10,streak*2)
+  let hours=Math.max(6,Math.min(720,Math.floor([1,2,4,7,15,30][Math.min(5,days-1)]*24*pace/100)))
+  if(days===1)hours=Math.min(hours,24)
+  if(retry)hours=Math.min(hours,12)
+  if(!separate&&!retry&&priorInterval)hours=Math.min(hours,Math.max(6,Math.floor(priorInterval/3600)))
+  Object.assign(card,{strength,days,contexts,streak,lastPass:separate||retry?ts:prev,
+   interval:hours*3600,due:ts+hours*3600,wrong:false,status})
+ }else card.strength=card.learned?Math.min(100,before+1):before
+ return {elapsed,priorInterval,ms,feedback,before,after:card.strength,status:card.status,
+         days:card.days||0,nextInterval:card.interval||0,misses:card.misses}
+}
+function readingGroups(cards){
+ const entries=Object.values(cards).filter(x=>x.credited&&!wordMap.get(x.w).phrase).sort((a,b)=>a.credited-b.credited||a.w.localeCompare(b.w))
+ const groups=[]
+ for(let i=0;i+100<=entries.length;i+=100){
+  const words=new Set(entries.slice(i,i+100).map(x=>x.w))
+  const scores=B.readings.map(([text],index)=>({index,n:new Set((text.toLowerCase().match(/[a-z]+(?:[-'][a-z]+)*/g)||[]).filter(w=>words.has(w))).size}))
+  groups.push(scores.sort((a,b)=>b.n-a.n||a.index-b.index).slice(0,4))
+ }
+ return {groups,n:entries.length%100}
+}
 async function upgradeWords(){
- if(state.options.wordVersion===2)return
+ if(state.options.wordVersion===3)return
  const held=structuredClone(offlineQueue()),changes=[]
  for(const old of Object.values(state.cards)){
-  const miss=old.steps?.find(s=>s.rating==='forget'||s.selectedText==='不认识')
-  if(miss){
-   const slot=held[old.w]??={at:0,times:1}
-   Object.assign(slot,{training:miss.training,selectedText:miss.selectedText})
-  }
-  if(!held[old.w])continue
-  const card={...old,wrong:true,streak:0,due:0}
-  if(old.steps)held[old.w].prior=old.steps
+  const miss=old.steps?.find(s=>s.rating==='forget')
+  if(miss)held[old.w]??={at:0,times:1,training:miss.training,selectedText:miss.selectedText}
+  const card={...old,strength:old.learned&&!old.wrong?25:0,credited:old.learned,days:0,lastRound:old.seen,
+   lastPass:old.learned,lastError:old.wrong?old.seen:0,status:held[old.w]?'待回炉':old.learned||old.wrong?'待复习':'学习中'}
+  if(held[old.w])Object.assign(card,{wrong:true,streak:0,due:0})
+  else if(!card.due&&(old.learned||old.wrong))card.due=now()
+  if(old.steps)changes.push(event('背词',old.w,{training:'legacy',steps:old.steps,archived:true}))
   delete card.steps
   changes.push(['cards',old.w,card])
  }
- for(const slot of Object.values(held))Object.assign(slot,{seen:[],gap:retryGap})
- await commit([...changes,['options','wordQueue',held],['options','wordVersion',2]])
+ for(const slot of Object.values(held)){
+  if(state.options.wordVersion!==2)slot.seen=[]
+  slot.gap=retryGap
+ }
+ await commit([...changes,['options','wordQueue',held],['options','wordVersion',3]])
 }
 function wordChanges(w,answer,old={},queue=structuredClone(offlineQueue())){
- let {rating,training,typed,selectedText='',wrongReview,quick,letter='',cycle}=answer
- const spell=training==='spell',prior=queue[w],steps=old.steps||[],head=retryHead(queue)
- const card={w,learned:0,due:0,streak:0,wrong:false,misses:0,...old,seen:now()}
- if(prior&&(!cycle||head!==w)||head&&head!==w&&(cycle||quick||wrongReview||spell))throw Error('回炉顺序已变化，请刷新后继续')
- if(wrongReview&&!spell&&!old.wrong)throw Error('该词已移出错词本，请刷新')
- if(cycle&&wordFlow[steps.length]!== (training==='gap'?'reverse':training))throw Error('词卡进度已变化，请刷新后继续')
- if(spell){
-  selectedText=String(typed||'').slice(0,250)
-  rating=selectedText.trim().toLowerCase().replace(/\s+/g,' ')===w?'know':'forget'
- }
- const step={training,rating,selectedText,letter}
- const kind=cycle?'背词':quick?'词本练习':spell?'拼写':wrongReview?'错词复习':'词量错词'
+ const {training,selectedText='',quick,letter='',cycle,ms=0,scene='',feedback='',options,confused}=answer
+ const prior=queue[w],steps=old.steps||[],head=retryHead(queue),ts=now()
+ const card={w,learned:0,due:0,streak:0,wrong:false,misses:0,strength:0,status:'未学习',...old,seen:ts}
+ if(prior&&(!cycle||head!==w)||head&&head!==w&&(cycle||quick))throw Error('回炉顺序已变化，请刷新后继续')
+ const path=trainingPath(card,prior)
+ if(cycle&&training!==path[steps.length])throw Error('词卡进度已变化，请刷新后继续')
+ const ok=training==='intro'||(options?options[LETTERS.indexOf(letter)]===w:answer.rating==='know')
+ const step={training,rating:ok?'know':'forget',selectedText,letter,at:ts,ms,feedback,scene,confused,options}
+ const kind=cycle?'背词':quick?'词本练习':'词量错词'
  const changes=[['cards',w,card],['options','wordQueue',queue]]
- function advance(passed){
-  for(const [other,slot] of Object.entries(queue)){
-   if(other===w)continue
-   if(passed&&slot.seen.length<retryGap&&!slot.seen.includes(w))slot.seen.push(w)
-   if(prior||passed)slot.interleave=!!prior
-  }
- }
- if(rating!=='know'){
-  advance(false)
-  const at=Math.max(Date.now(),...Object.values(queue).map(t=>t.at+1))
-  const slot=queue[w]={...step,gap:retryGap,seen:[],times:(prior?.times||0)+1,at,errorTime:now()}
-  Object.assign(card,{misses:card.misses+1,due:0,wrong:true,streak:0})
-  delete card.steps
-  changes.push(event(kind,w,{...step,ok:false,retry:'waiting',attempt:slot.times,errorTime:slot.errorTime,
-   steps:[...(cycle?steps:[]),step],due:0}))
+ const pathSteps=cycle?steps.concat(step):[step]
+ if(cycle&&ok&&pathSteps.length<path.length){
+  card.steps=pathSteps
+  card.status=prior?'待回炉':'学习中'
   return changes
  }
- const log={...step,ok:true}
- if(cycle){
-  card.steps=steps.concat(step)
-  if(card.steps.length<wordFlow.length)return changes
-  Object.assign(log,{training:'cycle',steps:card.steps})
+ if(cycle||!ok)delete card.steps
+ const first=!!cycle&&!card.credited
+ if(first)card.credited=ts
+ else if(cycle)card.lastReview=ts
+ const memory=scheduleLocal(card,ts,pathSteps,ok,!!prior,cycle)
+ const log={...step,ok,steps:pathSteps,due:card.due,memory,first,mode:cycle?'learn':quick?'quick':'review'}
+ if(!ok){
+  const at=Math.max(Date.now(),...Object.values(queue).map(t=>t.at+1))
+  const slot=queue[w]={...step,gap:retryGap,seen:[],times:(prior?.times||0)+1,at,errorTime:ts}
+  Object.assign(log,{retry:'waiting',attempt:slot.times,errorTime:ts})
+  if(!cycle&&steps.length)log.interrupted=steps
+ }else if(cycle){
+  card.learned||=ts
+  log.training='cycle'
   if(prior)Object.assign(log,{retry:'passed',attempt:prior.times,after:prior.seen})
-  delete card.steps
   delete queue[w]
-  advance(true)
  }
- const first=cycle&&!card.learned
- if(first)card.learned=now()
- if(!quick&&!card.steps){
-  card.streak=first||prior?1:card.streak+1
-  card.due=card.learned?now()+[1,2,4,7,15,30][Math.min(5,card.streak-1)]*86400:0
+ if(!ok||cycle||quick&&!steps.length){
+  for(const [other,slot] of Object.entries(queue)){
+   if(other===w)continue
+   if(ok&&slot.seen.length<retryGap&&!slot.seen.includes(w))slot.seen.push(w)
+   if(prior||ok)slot.interleave=!!prior
+  }
  }
- if(cycle||!quick&&card.streak>=2)card.wrong=false
- return [...changes,event(kind,w,{...log,due:card.due})]
+ return [...changes,event(kind,w,log)]
 }
 // Existing backups stored only the selected label. Do not guess between synonyms.
 function localMix(){
@@ -123,7 +162,7 @@ async function saveWord(w,answer){
  })
 }
 const localKit=()=>state.options.wordKit||{}
-async function customizeWords({op,gap,auto,exam,w,note,words}){
+async function customizeWords({op,daily,auto,exam,w,note,words}){
  const kit=structuredClone(localKit())
  if(op==='preferences')Object.assign(kit,{gap:5,auto,exam})
  if(op==='add')kit.star=[...new Set([...(kit.star||[]),...words])]
@@ -133,9 +172,9 @@ async function customizeWords({op,gap,auto,exam,w,note,words}){
   if(note.trim())kit.notes[w]=note.trim().slice(0,500)
   else delete kit.notes[w]
  }
- return commit([['options','wordKit',kit]])
+ return commit([['options','wordKit',kit],...(op==='preferences'?[['options','daily',daily]]:[])])
 }
-const trainer=makeTrainer({words:()=>B.words,cards:()=>state.cards,goal,offline:true,save:saveWord,
+const trainer=makeTrainer({words:()=>B.words,cards:()=>state.cards,goal,offline:true,batch:()=>Object.values(state.cards).filter(c=>c.credited&&!wordMap.get(c.w).phrase).length%100,save:saveWord,
  held:offlineQueue,mix:localMix,kit:localKit,customize:customizeWords})
 const words=trainer.words
 function test(){

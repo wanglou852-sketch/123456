@@ -1,22 +1,23 @@
 import {$,esc,icon,btn,go,tag,bar,heading,page,tabs,jump,line,stamp,dateKey,toast,show,hide} from './ui.js'
-import {makeWordKit,spellingDiff} from './wordkit.js'
-import {retryGap,retryOrder,retryHead,retryLabel,studyGroup} from './retry.js'
+import {makeWordKit} from './wordkit.js'
+import {retryGap,retryOrder,retryHead,retryLabel,studyGroup,trainingPath,dailyStats,dueCard} from './retry.js'
 import {practiceLines} from './usage.js'
+import {lexicon} from './lexicon.js'
 
-const trainingTabs={learn:'单词背诵',phrase:'词组背诵',spell:'拼写自测',wrong:'错词复习',all:'浏览词库'}
-const prompts={pick:'选释义',reverse:'选英文',gap:'例句填空',recall:'主动回忆',spell:'拼写测试'}
-const drills={mix:'易混对练',pick:'快速选义',audio:'听音辨义',gap:'例句选词',spell:'默写'}
-const ratings={know:'认识',fuzzy:'模糊',forget:'忘记'}
-const wordFlow=['pick','reverse','recall','spell']
-export const isDue=c=>!!c?.due&&!c.steps?.length&&c.due<=Date.now()/1000
+const trainingTabs={learn:'单词背诵',phrase:'词组背诵',wrong:'错词本',all:'浏览词库'}
+const prompts={intro:'新词学习',pick:'词义识别',reverse:'主动回忆',gap:'语境应用',audio:'听音辨义'}
+const drills={mix:'易混对练',pick:'快速选义',reverse:'主动回忆',audio:'听音辨义',gap:'语境应用'}
+const familiarity={known:'认识',unsure:'模糊',unknown:'不认识'}
+export const isDue=c=>dueCard(c,Date.now()/1000)
 export function wordLogHtml(b,zh){
- const badge=tag(b.rating==='fuzzy'?'模糊':b.ok?'已答对':'未掌握',b.ok?'':'warm')
- const body=b.training==='cycle'&&Array.isArray(b.steps)?
-  tag(b.steps.length+' 步背诵'+(b.retry==='passed'?' · 回炉通过':''),'gray')+(b.steps[0]?.skips?tag('此前暂跳 '+b.steps[0].skips+' 次','warm'):'')+b.steps.map((s,i)=>line((i+1)+'. '+esc(prompts[s.training]),esc(s.selectedText||''),tag(ratings[s.rating],s.rating==='know'?'':'warm'))).join(''):
-  (b.training?tag(b.training==='spell'?'拼写自测':prompts[b.training]||drills[b.training]||'练习','gray'):'')+
-  (b.selectedText?'<p>你的选择　'+esc((b.letter?b.letter+' · ':'')+b.selectedText)+'</p>':'')+
-  (typeof b.value==='string'?'<p>你的拼写　'+esc(b.value)+'</p>':'')
- return badge+body+'<p>'+esc(zh)+'</p><p>'+(b.due?'当次计划复习时间　'+stamp(b.due):b.retry==='waiting'?'已进入回炉队列 · 第 '+b.attempt+' 次失误':'独立练习。')+'</p>'
+ const mem=b.memory
+ const title=b.archived?'旧版未完成记录':b.retry==='waiting'?'待回炉':b.retry==='passed'?'回炉通过':b.ok?'已通过':'未通过'
+ const stats=mem?'<p class="rule">记忆强度 '+Number(mem.before)+' → '+Number(mem.after)+'　'+esc(mem.status)+'　累计失误 '+Number(mem.misses)+' 次</p>':''
+ const rows=(b.steps||[b]).map(s=>line(esc(prompts[s.training]||'历史记录'),
+   esc((s.letter?s.letter+' · ':'')+(s.selectedText||s.value||''))+(s.ms?'　'+(s.ms/1000).toFixed(1)+' 秒':'')+
+   (s.feedback&&s.training!=='intro'?'　'+esc(familiarity[s.feedback]):''),
+   s.training==='intro'?tag('自评','gray'):s.rating==='forget'?tag('错误','warm'):tag('正确'))).join('')
+ return tag(title,b.ok?'':'warm')+'<p>'+esc(zh)+'</p>'+stats+rows+(b.due?'<p>当次计划复习时间　'+stamp(b.due)+'</p>':'')
 }
 const LETTERS='ABCD'
 function shuffled(items){
@@ -28,6 +29,8 @@ function shuffled(items){
 }
 // Omit base forms (e.g. "children（child）") before the learner has answered.
 function gloss(x){
+ if(x.w==='conduct')return '实施；进行；行为'
+ if(x.w==='truck')return '卡车；货车'
  return x.zh.replace(/（[a-zA-Z -]+）/g,'').replace(/\b[a-z]+\.\s*/gi,'').replace(/\s*[,，]\s*/g,'；')
   .split('；').map(v=>v.trim()).filter(Boolean).slice(0,3).join('；')
 }
@@ -117,241 +120,197 @@ function say(w,env){
 const prep=x=>({...x,brief:gloss(x),hints:gloss(x).replace(/[……\s（）]/g,'').split('；').filter(Boolean)})
 export function makeTrainer(env){
  let bank,byWord,pools,examples,mode,round,turn
- const methods={phrase:'pick',wrong:'pick'}
- const isSpell=()=>turn?.method==='spell'
- const independent=()=>round?.quick?round.quick==='spell':mode==='spell'||(mode==='wrong'&&methods.wrong==='spell')||!!round?.dictation
  const {held,kit}=env
- const toolbox=makeWordKit(env,{list:()=>bank,examples:()=>examples,drills,display,redraw:()=>{if(turn)draw()},
-  practice:(list,type)=>begin(list,false,type)})
+ const stats=()=>dailyStats(env.cards(),held(),env.goal())
+ const toolbox=makeWordKit(env,{list:()=>bank,examples:()=>examples,drills,display,
+  redraw:()=>{if(turn)draw()},replan:()=>words(mode),practice:(list,type)=>begin(list,type)})
  const wrong=()=>bank.filter(x=>env.cards()[x.w]?.wrong)
- const due=x=>isDue(env.cards()[x.w])
  function init(){
   if(bank)return
   bank=env.words().map(prep);byWord=new Map(bank.map(x=>[x.w,x]))
   pools=[bank.filter(x=>!x.phrase),bank.filter(x=>x.phrase)]
   examples=buildExampleIndex(bank)
+  for(const x of bank){
+   const [ipa,...more]=lexicon[x.w]
+   x.ipa=ipa
+   x.examples=examples.has(x.w)?[examples.get(x.w)]:[]
+   for(const en of more){
+    const start=en.toLowerCase().indexOf(x.w)
+    const match=en.match(new RegExp('\\b'+x.w+'\\b','i'))
+    if(start<0||!match)continue
+    x.examples.push({en,zh:'',start:match.index,end:match.index+x.w.length})
+   }
+   examples.set(x.w,x.examples[0])
+  }
   if(window.speechSynthesis)speechSynthesis.getVoices()
  }
- function words(m,view){
+ function dashboard(){
+  const d=stats()
+  const metrics=[['今日新学',d.fresh,' / '+d.limit],['今日复习',d.reviews,''],['待回炉',d.pending,''],['临期复习',d.soon,''],['已掌握',d.mastered,'']]
+  const host=$('#v-dashboard')
+  if(host)host.innerHTML='<div class="v-daily">'+metrics.map(([name,n,unit],i)=>
+   '<button data-do="myBook" data-v="'+['today','reviewed','held','soon','mastered'][i]+'"><span>'+name+'</span><strong>'+n+'<small>'+unit+'</small></strong></button>').join('')+'</div>'
+  const tab=$('[data-do=wordMode][data-v=wrong]')
+  if(tab)tab.textContent='错词本 '+wrong().length
+ }
+ function words(m){
   init();silence();turn=null;round=null
   mode=Object.hasOwn(trainingTabs,m)?m:'learn'
-  const c=env.cards(),bad=wrong()
-  page(heading('词汇训练','4,000 个单词 · 386 个词组　'+(env.method?.()||'间隔复习')+' · 每天 '+env.goal()+' 个新词',btn(icon('book')+' 我的词本','myBook')+btn('背词设置','wordPrefs')+go(icon('test')+' 词汇量测试','test'))+
-    tabs({...trainingTabs,wrong:'错词复习 '+bad.length},mode,'wordMode')+'<div id="practice"></div>')
-  if(mode==='wrong')methods.wrong='pick'
-  if(mode==='all'||(mode==='wrong'&&view==='list'&&bad.length)){
-   $('#practice').innerHTML='<div class="card"><div class="spread bottom"><h2>'+(mode==='wrong'?'错词本':'全部词条')+'</h2>'+(mode==='wrong'?'<div class="actions">'+btn('选释义','beginWrong','primary','pick')+btn('拼写','beginWrong','','spell')+'</div>':'')+'</div><input id="search" placeholder="输入英文或中文查找"><div id="dictionary" class="top"></div></div>'
+  page(heading('词汇训练','河南专升本公共英语　·　4,000 个单词　·　386 个词组',btn(icon('book')+' 我的词本','myBook')+btn('背词设置','wordPrefs')+go('词汇量测试','test'))+
+   '<div id="v-dashboard"></div>'+tabs(trainingTabs,mode,'wordMode')+'<div id="practice"></div>')
+  dashboard()
+  if(mode==='all'||mode==='wrong'){
+   const bad=mode==='wrong'
+   $('#practice').innerHTML='<div class="card"><div class="spread bottom"><h2>'+(bad?'错词本':'全部词条')+'</h2>'+
+    (bad&&wrong().length?btn('按顺序练习','beginWrong','primary'):'')+'</div><input id="search" placeholder="输入英文或中文查找"><div id="dictionary" class="top"></div></div>'
    $('#search').oninput=()=>dictionary(0);dictionary(0);return
   }
-  let list=pools[Number(mode==='phrase')]
-  if(mode==='wrong')list=shuffled(bad)
-  else if(mode==='spell'){
-   const seen=bank.filter(x=>c[x.w]);list=shuffled(seen.length?seen:pools[0].slice(0,30))
-  }else{
-   list=studyGroup(list,c,held(),isDue)
-  }
-  begin(list.slice(0,10))
+  const pool=pools[Number(mode==='phrase')],cards=env.cards(),d=stats()
+  // On the daily route include due phrases too. The phrase tab is a focused practice view.
+  const scope=mode==='learn'?pool.concat(pools[1].filter(x=>isDue(cards[x.w])||cards[x.w]?.steps?.length)):pool
+  begin(studyGroup(scope,cards,held(),d.left))
  }
  function dictionary(n){
-  const t=$('#search').value.trim().toLowerCase(),a=(mode==='wrong'?wrong():bank).filter(x=>x.w.includes(t)||x.zh.includes(t))
-  $('#dictionary').innerHTML='<div class="spread bottom"><small>共 '+a.length+' 条</small><div class="row">'+(n?btn('上一页','dict','',n-1):'')+(a.length>(n+1)*40?btn('下一页','dict','',n+1):'')+'</div></div>'+
-   a.slice(n*40,n*40+40).map(x=>line(esc(display(x.w))+'　'+tag(mode==='wrong'?'错 '+env.cards()[x.w].misses+' 次':x.level),esc(x.pos+' '+x.zh),'<div class="actions">'+toolbox.star(x.w)+btn('练习','oneWord','',x.w)+'</div>')).join('')
+  const t=$('#search').value.trim().toLowerCase()
+  const rows=(mode==='wrong'?wrong():bank).filter(x=>x.w.includes(t)||x.zh.includes(t))
+  $('#dictionary').innerHTML='<div class="spread bottom"><small>共 '+rows.length+' 条</small><div class="row">'+(n?btn('上一页','dict','',n-1):'')+(rows.length>(n+1)*40?btn('下一页','dict','',n+1):'')+'</div></div>'+
+   rows.slice(n*40,n*40+40).map(x=>{
+    const c=env.cards()[x.w],slot=held()[x.w]
+    const info=slot?retryLabel(slot):c?.due?'下次 '+stamp(c.due):x.level
+    return line(esc(display(x.w))+'　'+tag(c?.status||'未学习',slot?'warm':'gray'),esc(x.brief)+'<br><small>'+esc(info)+' · 强度 '+Number(c?.strength||0)+' · 错 '+(c?.misses||0)+' 次</small>',
+     '<div class="actions">'+toolbox.star(x.w)+btn(slot?'继续回炉':'练习','oneWord','',x.w)+'</div>')
+   }).join('')
  }
- function begin(list,dictation=false,quick=''){
+ function begin(list,quick='',manual=false){
   silence();turn=null
-  round={items:list.slice(),queue:list.slice(),history:[],dictation,quick,latest:new Map(),skipped:new Set()}
+  round={items:list.slice(),queue:list.slice(),quick,manual,passed:new Set(),missed:new Set(),history:[]}
   next()
   scrollTo(0,0)
  }
  function take(){
-  const q=round.queue,waiting=held(),cards=env.cards(),order=retryOrder(waiting)
-  const head=retryHead(waiting)
-  // The oldest eligible card pre-empts every mode, even a manual one-word drill.
+  const waiting=held(),order=retryOrder(waiting),head=retryHead(waiting),cards=env.cards()
+  const slot=waiting[order[0]],d=stats()
   let x=head?byWord.get(head):null
-  const cycle=!!order.length||(!independent()&&!round.quick&&mode!=='wrong')
+  let quick=head?'':round.quick
   if(!x){
-   const next=order[0]&&waiting[order[0]]
-   const available=y=>!waiting[y.w]&&!round.latest.has(y.w)
-   const useful=y=>available(y)&&(!next||next.seen.length===retryGap||!next.seen.includes(y.w))
-   x=q.find(y=>useful(y)&&cards[y.w]?.steps?.length)||q.find(useful)
-   if(!x&&next){
-    // Tail of a set, a single-card drill, or a run of misses. Never shorten the gap.
+   const allowed=y=>!waiting[y.w]&&!round.passed.has(y.w)&&(!slot||!slot.seen.includes(y.w)||slot.seen.length===retryGap)
+   const budget=y=>round.manual||quick||d.left||cards[y.w]?.credited||cards[y.w]?.steps?.length
+   x=round.queue.find(y=>allowed(y)&&budget(y))
+   if(!x&&slot){
     const pool=pools[Number(byWord.get(order[0]).phrase)]
-    const candidates=pool.filter(useful)
-    x=studyGroup(candidates,cards,waiting,isDue,1)[0]||candidates[0]||bank.find(useful)
+    const candidates=pool.filter(allowed)
+    quick=''
+    x=studyGroup(candidates,cards,waiting,d.left,Math.floor(Date.now()/1000),1)[0]||
+      candidates.find(y=>cards[y.w]?.learned)||bank.find(y=>allowed(y)&&cards[y.w]?.learned)
     if(!x){
-     const last=round.history.at(-1)?.x.w
-     x=bank.find(y=>!waiting[y.w]&&y.w!==last&&!next.seen.includes(y.w))
+     x=candidates[0]||bank.find(allowed)||bank.find(y=>!waiting[y.w]&&!slot.seen.includes(y.w)&&y.w!==round.history.at(-1))
+     if(!d.left&&!cards[x?.w]?.credited)quick='pick'
     }
    }
   }
   if(!x)return
-  if(head)round.skipped.add(head)
-  round.queue=q.filter(y=>y.w!==x.w)
+  round.queue=round.queue.filter(y=>y.w!==x.w)
   if(!round.items.some(y=>y.w===x.w))round.items.push(x)
-  return {x,cycle,reasked:!!head}
+  return {x,quick,reasked:!!head}
  }
  function next(){
-  if(turn&&(turn.busy||!turn.rating))return
-  const continuing=turn?.cycle&&turn.step<wordFlow.length-1
+  if(turn&&(turn.busy||!turn.saved))return
+  const carry=turn&&!turn.final
+  const entry=carry?{x:turn.x,quick:turn.quick,reasked:turn.reasked}:take()
   silence()
-  const entry=continuing?{x:turn.x,cycle:true,reasked:turn.reasked}:take()
   if(!entry){turn=null;finish();return}
-  const {x,cycle}=entry,c=env.cards()[x.w],key=mode==='wrong'?'wrong':x.phrase?'phrase':'learn'
-  const steps=cycle?(c?.steps||[]):[],example=examples.get(x.w)
-  const flow=wordFlow.map(k=>k==='reverse'&&example?'gap':k)
-  const mix=!cycle&&round.quick==='mix'
-  const method=cycle?flow[steps.length]:mix?(Math.random()<.5?'pick':'reverse'):round.quick||(independent()?'spell':methods[key])
+  const {x,quick,reasked}=entry,c=env.cards()[x.w],paused=held()
+  const steps=quick?[]:c?.steps||[],path=quick?[quick==='mix'?(Math.random()<.5?'pick':'reverse'):quick]:trainingPath(c,reasked)
+  const method=path[steps.length]
   const pool=pools[Number(x.phrase)]
-  const waiting=held(),eligible=pool.filter(y=>!waiting[y.w])
-  const choices=['pick','gap','audio','reverse'].includes(method)?optionsFor(x,eligible.length>30?eligible:pool,mix?x.mate:null):[]
-  turn={...entry,notice:round.notice,key,step:steps.length,steps,method,example,flow,choices,
-   kind:entry.reasked?'回炉重学':cycle?(c?.learned||c?.wrong?'复习':'新学'):round.quick?'词本加练':mode==='wrong'?'错词复习':'拼写自测'}
-  draw()
+  const eligible=pool.filter(y=>!paused[y.w])
+  const choices=method==='intro'?[]:optionsFor(x,eligible.length>30?eligible:pool,quick==='mix'?x.mate:null)
+  const sceneIndex=(c?.days||0)+(c?.misses||0)
+  const example=x.examples[(sceneIndex+Number(method==='gap'&&x.examples.length>1))%x.examples.length]
+  const interpret=method==='gap'&&sceneIndex%2===1
+  const kind=reasked?'回炉重学':quick?'单题加练':c?.credited?'复习':'新学'
+  turn={...entry,steps,path,method,example,interpret,kind,choices,final:steps.length===path.length-1,
+   started:performance.now(),pause:0,notice:round.notice,scene:method==='gap'?(interpret?'sense':'cloze')+'-'+x.examples.indexOf(example):''}
   round.notice=null
-  if(method==='audio'||(kit().auto&&['pick','recall'].includes(method)))say(x.w,env)
+  draw()
+  if(method==='audio'||kit().auto&&['intro','pick'].includes(method))say(x.w,env)
   if($('#practice').getBoundingClientRect().top<0)$('#practice').scrollIntoView({block:'start'})
  }
- function modeMenu(){
-  const {method,x,rating,busy,cycle,step}=turn
-  if(cycle){
-   const done=step+Number(!!rating&&!busy)
-   return '<div class="v-flow" aria-label="四步背诵">'+turn.flow.map((k,i)=>{
-    const result=turn.steps[i]?.rating||(i===step?rating:null)
-    const symbol=result==='know'?icon('check'):result==='fuzzy'?'≈':'×'
-    return `<span class="${i<done?'finished '+result:i===step?'current':''}" ${i===step?'aria-current="step"':''}><i>${i<done?symbol:i+1}</i>${prompts[k]}</span>`
-   }).join('')+'</div>'
+ function sampleText(e,gap=false){
+  const {en,start,end}=e
+  return esc(en.slice(0,start))+(gap?'<span class="gap-line">_____</span>':'<strong>'+esc(en.slice(start,end))+'</strong>')+esc(en.slice(end))
+ }
+ function soundRow(x){
+  return '<div class="audio-line"><span>/'+esc(x.ipa)+'/</span>'+btn(icon('sound')+' 发音','sound','link')+'</div>'
+ }
+ function useCase(x,e){
+  const exam=pools[1].find(p=>!x.phrase&&p.w.split(' ').includes(x.w))
+  const examples={people:'people in the community',because:'because + 主语 + 谓语',time:'take time to do sth.',decision:'make a decision',conduct:'conduct a survey',truck:'drive a truck',variety:'a variety of + 复数名词',several:'several + 复数名词'}
+  const around=e.en.slice(0,e.start).trim().split(/\s+/).slice(-2).concat(e.en.slice(e.start,e.end),e.en.slice(e.end).trim().split(/\s+/).slice(0,2)).join(' ').replace(/^[\s,.]+|[\s,.!?]+$/g,'')
+  const word=examples[x.w]||exam?.w||around
+  const kind=!examples[x.w]&&exam?'真题词组':'用法示例'
+  return '<div class="v-usage"><small>'+kind+'</small><b>'+esc(word)+'</b>'+(!examples[x.w]&&exam?'　'+esc(exam.zh):'')+'</div>'
+ }
+ function detail(){
+  const {x,example}=turn
+  return '<div class="v-detail"><div class="v-definition"><b lang="en">'+esc(display(x.w))+'</b> '+esc(x.pos+' '+x.brief)+'</div>'+
+   useCase(x,example)+'<div class="v-sample"><div lang="en">'+sampleText(example)+'</div><div class="muted">'+esc(example.zh)+'</div></div>'+
+   (kit().notes?.[x.w]?'<div class="v-note">'+esc(kit().notes[x.w])+'</div>':'')+
+   (env.context?'<div id="ctx">'+btn('更多例句与助记','context','link')+'</div>':'')+'</div>'
+ }
+ function cardBody(){
+  const {x,method,example,path,steps,kind,interpret,choices,saved,final,quick,busy}=turn
+  const header='<div class="spread vocab-top">'+tag(kind,turn.reasked?'warm':'')+
+   '<div class="v-flow">'+path.map((m,i)=>'<span class="'+(i<steps.length||saved?'finished':i===steps.length?'current':'')+'"><i>'+
+    (i<steps.length||saved?icon('check'):i+1)+'</i>'+prompts[m]+'</span>').join('')+'</div></div>'
+  if(method==='intro'){
+   return header+'<div class="word v-intro"><h1 lang="en">'+esc(display(x.w))+'</h1>'+soundRow(x)+'</div>'+
+    '<div class="v-meaning">'+esc(x.pos+' '+x.brief)+'</div>'+useCase(x,example)+
+    '<div class="v-sample v-intro-ex"><div lang="en">'+sampleText(example)+'</div><div class="muted">'+esc(example.zh)+'</div></div>'+
+    '<div class="v-feedback"><b>你对这个词有多熟悉？</b><small>只调整复习间隔，三道题都要做</small></div>'+
+    '<div class="v-votes">'+Object.entries(familiarity).map(([k,v])=>btn(v,'selfRate','',k)).join('')+'</div>'
   }
-  if(round.quick)return tag(drills[round.quick],'gray')
-  if(round.dictation||mode==='spell')return tag('拼写自测','gray')
-  const items=mode==='wrong'?{pick:'选释义',spell:'拼写'}:prompts
-  return '<div class="study-methods" aria-label="练习方式">'+Object.entries(items).filter(([k])=>k!=='gap'||x.phrase).map(([k,v])=>
-   `<button data-do="changeStudy" data-v="${k}" aria-current="${method===k}" ${rating||busy?'disabled':''}>${v}</button>`).join('')+'</div>'
- }
- function header(){
-  const {x,kind}=turn
-  return `<div class="spread vocab-top"><div class="tagline">${tag(kind)}<small>${esc(x.level)}${x.freq?' · 真题 '+x.freq+' 次':''}</small></div>${modeMenu()}</div>`
- }
- function prompt(){
-  const {method,x,example,rating}=turn
-  if(method==='audio'&&!rating)return `<div class="word prompt-audio">${btn(icon('sound')+' 重新播放 '+hotkey('P'),'sound')}<p class="muted">听发音，选择对应的中文释义</p></div>`
-  if(method==='gap'){
-   const {en,start,end,zh}=example
-   return `<div class="word prompt-gap"><div lang="en">${esc(en.slice(0,start))}<span class="gap-line">_____</span>${esc(en.slice(end))}</div><p class="muted">${esc(zh)}</p></div>`
+  const cn=method==='pick'||method==='audio'||interpret
+  let question=''
+  if(method==='pick')question='<div class="word"><h1 lang="en">'+esc(display(x.w))+'</h1>'+soundRow(x)+'</div>'
+  if(method==='reverse')question='<div class="word prompt-cn"><h1>'+esc(x.brief)+'</h1><small>先在脑中回想，再选对应的英文</small></div>'
+  if(method==='audio')question='<div class="word">'+btn(icon('sound')+' 重新播放','sound')+'<small>听发音，选释义</small></div>'
+  if(method==='gap')question='<div class="word prompt-gap"><div lang="en">'+sampleText(example,!interpret)+'</div><p class="muted">'+esc(interpret?'选择标出词条的核心释义':example.zh||'结合句意选词 · '+x.brief)+'</p></div>'
+  const tests='<div class="v-options '+(cn?'':'opt-en')+'" role="group" aria-label="'+prompts[method]+'">'+choices.map((o,i)=>
+   '<button type="button" class="v-option '+(saved&&o===x?'chosen know':'')+'" data-do="pickWord" data-v="'+i+'" '+(saved||busy?'disabled':'')+
+   ' aria-pressed="'+(saved&&o===x)+'">'+hotkey(LETTERS[i])+'<span>'+esc(cn?o.brief:display(o.w))+'</span>'+(saved&&o===x?icon('check'):'')+'</button>').join('')+'</div>'
+  if(saved){
+   const c=env.cards()[x.w]
+   const status=final?(quick?'单题加练完成':c.status+' · 下次 '+stamp(c.due)):'答对了'
+   const label=final?(round.queue.length||Object.keys(held()).length?'下一词':'本组小结'):'继续'+prompts[path[steps.length+1]]
+   return header+question+tests+'<div class="v-response"><div class="spread"><b class="rate-know">'+esc(status)+'</b>'+btn(label+' '+hotkey('Enter'),'nextWord','primary')+'</div></div>'+(final?detail():'')
   }
-  if(method==='reverse'||(method==='spell'&&!rating)){
-   return `<div class="word prompt-cn"><h1>${esc(x.brief)}</h1><div class="muted">${method==='spell'?'写出'+(x.phrase?'词组':'单词')+' · '+x.w.length+' 个字符':'选择对应的英文'+(x.phrase?'词组':'单词')}</div></div>`
-  }
-  return `<div class="word"><h1 lang="en">${esc(display(x.w))}</h1><div class="audio-line">${x.en?'<span>/'+esc(x.en.replaceAll('ә','ə'))+'/</span>':''}${btn(icon('sound')+' 发音','sound','link')}</div></div>`
+  const vote=!quick&&!steps.length?'<div class="v-adjust">熟悉度（选填）'+Object.entries(familiarity).map(([k,v])=>btn(v,'adjust',turn.feedback===k?'sel':'',k)).join('')+'</div>':''
+  return header+question+tests+'<div class="v-bottom"><span>'+hotkey('A')+' – '+hotkey('D')+' 选择答案</span>'+vote+'</div>'
  }
- function answerButton(action,value,letter,label){
-  const {rating,picked,busy}=turn
-  const selected=!!rating&&value===picked
-  const cls=selected?'chosen '+rating:''
-  return `<button type="button" class="v-option ${cls}" data-do="${action}" data-v="${value}" aria-pressed="${selected}" ${rating||busy?'disabled':''}>
-   ${hotkey(letter)}<span>${esc(label)}</span>${selected?(rating==='know'?icon('check'):rating==='fuzzy'?'≈':'×'):''}</button>`
- }
- function choices(){
-  const {method,choices,rating,flipped}=turn
-  if(isSpell()){
-   if(rating)return `<div class="feedback ${rating==='know'?'good':'bad'}">${rating==='know'?'拼写正确':'已加入错词本'+spellingDiff(turn.typed,turn.x.w)}</div>`
-   return `<div class="spell-box"><input id="spell" aria-label="英文拼写" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="点击输入英文，按 Enter 核对"><div class="actions center">${btn('不记得','missSpell')+btn('核对拼写','spell','primary')}</div></div>`
-  }
-  if(flipped||method==='recall'){
-   if(!flipped)return `<div class="reveal-box"><p class="muted">先在心里说出中文意思，再核对答案。</p>${btn('显示释义 '+hotkey('空格'),'flip','primary')}</div>`
-   return details()+`<div class="rating-row" role="group" aria-label="刚才记得怎么样">${Object.entries(ratings).map(([k,v],i)=>answerButton('rateWord',k,i+1,v)).join('')}</div>`
-  }
-  const english=!['pick','audio'].includes(method)
-  return `<div class="v-options ${english?'opt-en':''}" role="group" aria-label="${prompts[method]||drills[method]}">${choices.map((o,i)=>
-   answerButton('pickWord',i,LETTERS[i],english?display(o.w):o.brief)).join('')}</div>`
- }
- function exampleHtml(){
-  const {example,x}=turn
-  if(example){
-   const {en,zh,start,end}=example
-   return `<div class="v-sample"><div lang="en">${esc(en.slice(0,start))}<strong>${esc(en.slice(start,end))}</strong>${esc(en.slice(end))}</div><div class="muted">${esc(zh)}</div></div>`
-  }
-  const related=pools[1].filter(p=>p.w.split(' ').includes(x.w)).slice(0,2)
-  return related.map(p=>`<div class="v-sample">${esc(display(p.w))}　${esc(p.zh)}</div>`).join('')
- }
- function details(){
-  const {x,method}=turn
-  const other=turn.rating==='forget'&&turn.choices[turn.picked]
-  const correction=other?'<div class="v-confuse">你选的是　<b>'+esc(display(other.w))+'</b>　'+esc(other.brief)+'</div>':!turn.cycle&&round.quick==='mix'?'<div class="v-pair">另一个词　<b>'+esc(display(x.mate.w))+'</b>　'+esc(x.mate.brief)+'</div>':''
-  const hidden=['reverse','gap'].includes(method)
-  return `<div class="v-detail"><div class="v-definition">${hidden?'<b lang="en">'+esc(display(x.w))+'</b>'+btn(icon('sound')+' 发音','sound','link'):''}
-   ${x.pos?'<small>'+esc(x.pos)+'</small> ':''}${esc(x.zh)}</div>${correction}${exampleHtml()}
-   ${kit().notes?.[x.w]?'<div class="v-note">我的笔记　'+esc(kit().notes[x.w])+'</div>':''}
-   ${env.context?'<div id="ctx">'+btn('更多例句与助记','context','link')+'</div>':''}</div>`
- }
- function feedback(){
-  const {rating,flipped,picked,retryIn,busy,cycle,step,outcome}=turn
-  if(!rating){
-   if(flipped||isSpell()||turn.method==='recall')return ''
-   const recall=cycle||mode==='wrong'||round.quick?'':btn('回忆后自评','flip','plain')
-   return `<div class="v-bottom"><span>${hotkey('A')} – ${hotkey(LETTERS[turn.choices.length-1])} 选答案</span><div class="actions">${(turn.example&&turn.method==='pick'?btn(turn.hint?'收起提示':'例句提示','wordHint','link'):'')+recall+btn('不认识 '+hotkey('0'),'skipWord','plain')}</div></div>`
-  }
-  const c=env.cards()[turn.x.w],more=cycle&&step<wordFlow.length-1
-  let wait=retryIn?'稍后回顾':c?.due?'下次复习 '+stamp(c.due):'本次为独立练习'
-  if(!cycle&&round.quick)wait='独立加练 · 不计新学'
-  else if(!cycle&&mode==='wrong'&&rating==='know')wait=c?.wrong?'再答对一次即可移出':'已移出错词本'
-  if(more)wait='已完成 '+(step+1)+' / 4 步'
-  if(busy)wait='正在保存…'
-  let title=flipped?ratings[rating]:rating==='know'?'答对了':picked===-1?'不认识':'答错了'
-  if(!flipped&&!isSpell())title+=' · 正确答案 '+LETTERS[turn.choices.indexOf(turn.x)]
-  if(cycle&&!more&&!busy)title='四步完成 · '+(outcome==='know'?'已记住':'待巩固')
-  const label=more?'继续'+prompts[turn.flow[step+1]]:round.queue.length||Object.keys(held()).length?'下一张':'本组小结'
-  const progress=busy?'':btn(label+' '+hotkey('Enter'),'nextWord','primary')
-  return `<div class="v-response" role="status"><div class="spread"><div><b class="rate-${outcome||rating}">${title}</b> <small>${wait}</small></div>${progress}</div></div>`+(flipped?'':details())
- }
- function aside(){
-  const {x}=turn,c=env.cards(),pool=pools[Number(x.phrase)],goal=env.goal()
-  const waiting=held(),order=retryOrder(waiting)
-  const known=pool.filter(y=>c[y.w]?.learned&&!c[y.w]?.wrong&&!waiting[y.w])
-  const today=dateKey(new Date()),daily=known.filter(y=>dateKey(new Date(c[y.w].learned*1000))===today).length
-  const n=round.items.length,done=round.latest.size
-  const batch=env.batch?.()
-  const reading=batch!==undefined&&!x.phrase?`<div class="spread v-reading"><small>百词阅读　${batch} / 100</small>${go('查看阅读','read','link')}</div>`:''
-  const source=x.freq?'出现年份　'+esc(yearsLabel(x.years)):'拓展词　ECDICT 高考 / 四级'
-  const dueCount=pool.filter(due).length
-  const tip=turn.notice
-  const reminder=tip&&tip.w!==x.w?`<div class="v-reminder" role="status"><small>${prompts[tip.training]||drills[tip.training]} · 正确答案 ${tip.letter}</small><div><b lang="en">${esc(display(tip.w))}</b> ${esc(tip.brief)}</div>${tip.training==='spell'?spellingDiff(tip.typed||'',tip.w):''}</div>`:''
-  const lines=order.slice(0,3).map(w=>`<div class="v-countdown"><b>${w===x.w?'本词':esc(display(w))}</b><span>${w===x.w?'正在回炉':retryLabel(waiting[w])}</span></div>`)
-  const slots=lines.join('')
-  const mixCount=Object.keys(env.mix()).length
-  const mixLink=mixCount?btn('易混词 · '+mixCount,'myBook','link','mix'):''
-  const compact=`<div class="v-mobile-progress"><div class="spread"><b>今日新学　${daily}${x.phrase?' 组':' / '+goal}</b>${btn('待回炉 '+order.length,'myBook','link','held')}</div>${lines[0]||''}${reminder}</div>`
-  return [compact,`<aside class="study-side">
-   <div class="card session-card"><div class="spread"><h2>本组进度</h2>${btn('待回炉 '+order.length,'myBook','link','held')}</div>
-   <div class="v-track"><div class="v-ring ${done?'started':''}" style="--p:${done/n*100}%"><div><b>${done}</b> / ${n}</div></div>
-   <div class="v-counts"><div><i></i>已通过 <b>${done}</b></div><div><i></i>未完成 <b>${n-done}</b></div></div></div>
-   <div class="spread shelf"><b>今日新学 · ${x.phrase?'词组':'单词'}</b><b>${daily}${x.phrase?'':' / '+goal}</b></div>
-   ${bar(Math.min(100,(x.phrase?known.length/pool.length:daily/goal)*100))}
-   <div class="spread today-vocab"><small>已掌握　${known.length.toLocaleString('en-US')} / ${pool.length.toLocaleString('en-US')}</small><small>到期　${dueCount}</small></div>
-   ${slots?'<div class="v-wait">'+slots+(order.length>3?btn('查看全部 '+order.length+' 个','myBook','link','held'):'')+'</div>':''}
-   ${reminder}<p class="v-guide">${turn.cycle?'选错即换词。完整通过 5 个不同词条后，从头回炉。':'加练不计新学。出错后自动进入五词回炉。'}</p>${reading}</div>
-   <div class="card card-info"><div class="spread"><h2>这张词卡</h2>${toolbox.star(x.w)}</div>
-   <div class="spread v-meta"><span>累计失误　${c[x.w]?.misses||0} 次</span>${btn(kit().notes?.[x.w]?'查看笔记':'写笔记','wordNote','link',x.w)}</div>
-   <div class="actions">${btn('查看错词本','wrongList','link')}${mixLink}</div><div class="muted">${source}</div></div>
-  </aside>`]
+ function side(){
+  const {x,notice}=turn,card=env.cards()[x.w]||{},queue=held(),order=retryOrder(queue),d=stats()
+  const status=card.status||'未学习',strength=card.strength||0
+  const info=x.freq?'真题词频 '+x.freq+' 次 · '+yearsLabel(x.years):'拓展词 · 高考 / 四级'
+  const wait=order.map(w=>'<div class="v-countdown"><b>'+esc(w===x.w?'本词':display(w))+'</b><span>'+(w===x.w?'回炉中':retryLabel(queue[w]))+'</span></div>').join('')
+  const last=notice?'<div class="v-reminder" role="status"><small>'+prompts[notice.method]+' · 正确答案 '+notice.letter+'</small><div><b>'+esc(display(notice.x.w))+'</b> '+esc(notice.x.brief)+'</div></div>':''
+  const batch=env.batch()
+  return '<aside class="study-side"><div class="card session-card"><div class="spread"><h2>本组进度</h2><b>'+round.passed.size+' / '+round.items.length+'</b></div>'+
+   bar(round.passed.size/Math.max(1,round.items.length)*100)+
+   '<div class="spread v-routine"><span>到期复习 '+d.due+'</span>'+btn('待回炉 '+d.pending,'myBook','link','held')+'</div>'+
+   (wait?'<div class="v-wait">'+wait+'</div>':'')+last+
+   '<div class="v-guide">'+(d.limit<d.goal?'复习积压，今日新词上限由 '+d.goal+' 调为 '+d.limit+'。':'临期复习指未来 24 小时内到期的词。')+'</div>'+
+   '<div class="spread v-reading"><small>百词阅读　'+batch+' / 100</small>'+go('查看阅读','read','link')+'</div></div>'+
+   '<div class="card card-info"><div class="spread"><h2>记忆强度</h2>'+tag(status,status==='待回炉'?'warm':'')+'</div>'+
+   '<div class="v-strength"><b>'+strength+'</b> / 100</div>'+bar(strength)+
+   '<div class="spread v-meta"><span>跨日通过 '+(card.days||0)+' 天</span><span>失误 '+(card.misses||0)+' 次</span></div>'+
+   '<div class="muted">'+esc(info)+'</div><div class="actions">'+toolbox.star(x.w)+btn('笔记','wordNote','link',x.w)+btn('易混词','myBook','link','mix')+'</div></div></aside>'
  }
  function draw(){
   const root=$('#practice')
-  if(!root)return
-  if(document.activeElement.matches('nav a')&&!document.activeElement.matches(':focus-visible'))document.activeElement.blur()
-  const tab=$('[data-do=wordMode][data-v=wrong]')
-  if(tab)tab.textContent='错词复习 '+wrong().length
-  if($('#spell')&&!turn.rating&&$('#spell').dataset.index===turn.x.w)turn.typed=$('#spell').value
-  const hint=turn.hint?'<div class="v-hint" lang="en">'+esc(turn.example.en)+'</div>':''
-  const [compact,sidebar]=aside()
-  root.innerHTML=`<div class="v-layout"><section class="card v-card ${kit().exam?'v-exam':''}">${header()}${prompt()}${hint}${choices()}${feedback()}</section>${sidebar}${compact}</div>`
-  if($('#spell')){
-   $('#spell').dataset.index=turn.x.w
-   $('#spell').value=turn.typed||''
-   $('#spell').focus({preventScroll:true})
-   $('#spell').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.repeat)$('[data-do=spell]').click()}
-  }
-  if($('#ctx')&&!turn.busy&&['语境记忆','词根词缀'].includes(env.method?.()))context().catch(e=>toast(e.message))
+  if(!root||!turn)return
+  dashboard()
+  root.innerHTML='<div class="v-layout"><section class="card v-card '+(kit().exam?'v-exam':'')+'">'+cardBody()+'</section>'+side()+'</div>'
  }
  async function context(){
   const t=turn,el=$('#ctx')
@@ -366,110 +325,65 @@ export function makeTrainer(env){
   }
  }
  function finish(){
-  const n=round.items.length
-  if(Object.keys(held()).length){
-   $('#practice').innerHTML='<section class="study card"><h2>可用于间隔的不同词条不足</h2><p>已保留待回炉队列。请查看词本，完成可用的其他词条后继续。</p>'+btn('待回炉 '+Object.keys(held()).length,'myBook','link','held')+'</section>'
-   return
-  }
-  if(!n){
-   $('#practice').innerHTML='<div class="card center"><h2>'+(mode==='wrong'?'错词本是空的':'本次没有到期或未学的词条')+'</h2><p class="desc bottom">可以去词库选词，也可以用拼写巩固记忆。</p>'+go('浏览词库','words/all')+' '+go('拼写自测','words/spell','primary')+'</div>'
-   return
-  }
-  const missed=trouble()
-  const once=round.items.filter(x=>round.latest.has(x.w)&&!round.skipped.has(x.w)).length
-  const again=round.history.filter(entry=>entry.rating!=='know').length
-  const more=round.quick?btn('返回我的词本','myBook','primary'):btn('下一组 '+icon('arrow'),'wordMode','primary',mode==='all'?'learn':mode)
-  $('#practice').innerHTML=`<section class="study card"><h2>${round.quick?'词本加练':'本组小结'}</h2><div class="score">首次答对 ${once} / ${n}</div>
-   <p class="desc bottom">完成 ${round.latest.size} 词 · 本组失误 ${again} 次。重复练习不增加新词数量。</p>
-   <div class="actions bottom">${more}${missed.length?btn('再练易错词'+' · '+missed.length,'redoWords'):''}${!independent()?btn('本组默写','spellRound'):''}</div>
-   ${round.items.map(x=>line(esc(display(x.w)),esc(x.zh),tag(ratings[round.latest.get(x.w)]||'待练',round.latest.get(x.w)==='know'?'':'warm'))).join('')}</section>`
+  dashboard()
+  const d=stats(),done=round.passed.size
+  const later=d.pending?'待回炉 '+d.pending+' 个，间隔不足时将自动补入其他词条。':d.left?'今日还可新学 '+d.left+' 个词条。':'今日新词配额已完成。'
+  const title=done?'本组完成':d.pending?'可用的不同词条不足':'本次没有待练词条'
+  $('#practice').innerHTML='<section class="study card"><h2>'+title+'</h2><p class="desc bottom">本组通过 '+done+' 个，失误 '+round.missed.size+' 个。'+later+'</p>'+
+   '<div class="actions">'+(done?btn('下一组','wordMode','primary',mode==='phrase'?'phrase':'learn'):'')+btn('背词设置','wordPrefs')+go('百词阅读','read')+btn('查看错词','wordMode','','wrong')+'</div>'+
+   round.items.map(x=>line(esc(display(x.w)),esc(x.brief),tag(env.cards()[x.w]?.status||'未学习'))).join('')+'</section>'
   scrollTo(0,0)
  }
- function trouble(){
-  return round.items.filter(x=>round.skipped.has(x.w))
- }
- const skipWord=()=>markTurn('forget',-1)
- // A turn accepts exactly one response, even under key repeat or a slow local request.
- async function markTurn(rating,picked,typed){
-  const t=turn,r=round,host=$('#practice')
-  if(!t||!host||t.rating||t.busy)return
-  const {x,choices,cycle}=t
-  const training=t.flipped?'recall':t.method
-  const selected=typeof picked==='number'&&picked>=0?choices[picked]:null
-  const selectedText=selected?(['pick','audio'].includes(training)?selected.brief:selected.w):
-   picked===-1?'不认识':training==='recall'?ratings[rating]:typed||''
-  Object.assign(t,{rating,picked,typed,busy:true})
-  if(rating==='know')draw()
-  try{
-   await env.save(x.w,{rating,training,typed,selectedText,cycle,letter:selected?LETTERS[picked]:'',
-    confused:rating==='forget'?selected?.w:undefined,wrongReview:!cycle&&!r.quick&&mode==='wrong',quick:!cycle&&!!r.quick})
-  }catch(e){
-   t.rating=null;t.busy=false
-   if(t===turn&&host.isConnected)draw()
-   throw e
-  }
-  if(t!==turn||!host.isConnected)return
+ async function submit(pick,feedback=''){
+  const t=turn,r=round,root=$('#practice')
+  if(!t||!root||t.busy||t.saved)return
+  const {x,method,choices,quick,interpret,scene}=t
+  const intro=method==='intro'
+  if(intro?!familiarity[feedback]:!choices[pick])return
+  const chosen=choices[pick],ok=intro||chosen===x
+  const selectedText=intro?familiarity[feedback]:method==='pick'||method==='audio'||interpret?chosen.brief:chosen.w
+  const ms=Math.max(1,Math.min(3600000,Math.round(performance.now()-t.started-t.pause)))
+  const answer={training:method,rating:ok?'know':'forget',cycle:!quick,quick:!!quick,
+   feedback:feedback||t.feedback||'',scene,ms,selectedText,letter:intro?'':LETTERS[pick],
+   options:intro?undefined:choices.map(y=>y.w),confused:ok?undefined:chosen.w}
+  t.busy=true
+  try{await env.save(x.w,answer)}catch(e){t.busy=false;throw e}
+  if(t!==turn||!root.isConnected)return
   t.busy=false
-  if(rating!=='know'){
-   r.skipped.add(x.w)
-   r.latest.delete(x.w)
-   r.history.push({x,rating})
-   r.notice={...x,training,letter:selected?LETTERS[choices.indexOf(x)]:'',typed}
+  if(!ok){
+   r.missed.add(x.w);r.passed.delete(x.w)
+   r.history.push(x.w)
+   r.notice={x,method,letter:LETTERS[choices.indexOf(x)]}
    turn=null
    next()
    return
   }
-  if(!cycle||t.step===wordFlow.length-1){
-   t.outcome=rating
-   r.history.push({x,rating});r.latest.set(x.w,rating)
-  }
+  t.saved=true
+  if(intro)return next()
+  if(t.final){r.passed.add(x.w);r.history.push(x.w)}
   draw()
  }
- function spelling(text){
-  const same=text.trim().toLowerCase().replace(/\s+/g,' ')===turn.x.w
-  return markTurn(same?'know':'forget',null,text)
- }
- function changeStudy(method){
-  if(round.quick||turn.cycle||turn.rating||round.dictation||mode==='spell')return
-  if(mode==='wrong'?!['pick','spell'].includes(method):!Object.hasOwn(prompts,method))return
-  if(method==='gap'&&!turn.x.phrase)return
-  methods[turn.key]=turn.method=method;turn.flipped=false;draw()
- }
- const flip=()=>{if(turn.method==='recall'&&!turn.rating){turn.flipped=true;draw()}}
- const actions={
-  ...toolbox.actions,
-  wordHint:()=>{turn.hint=!turn.hint;draw()},
-  wordMode:v=>jump('words/'+v),changeStudy,context,flip,
-  wrongList:()=>words('wrong','list'),
-  beginWrong:v=>{methods.wrong=v==='spell'?'spell':'pick';begin(shuffled(wrong()).slice(0,10))},
-  dict:v=>{dictionary(+v);scrollTo(0,0)},oneWord:v=>begin([byWord.get(v)],false,'',true),
-  pickWord:v=>markTurn(turn.choices[+v]===turn.x?'know':'forget',+v),
-  skipWord,rateWord:v=>markTurn(v,v),
-  nextWord:next,spell:()=>spelling($('#spell').value),missSpell:()=>spelling(''),
-  spellRound:()=>begin(shuffled(round.items),true,round.quick?'spell':''),
-  redoWords:()=>begin(trouble(),independent(),round.quick),
-  sound:()=>say(turn.x.w,env)
- }
+ const actions={...toolbox.actions,
+  wordMode:v=>jump('words/'+v),context,dict:v=>{dictionary(+v);scrollTo(0,0)},
+  beginWrong:()=>begin(wrong(),'',true),oneWord:v=>begin([byWord.get(v)],'',true),
+  selfRate:v=>submit(null,v),adjust:v=>{if(!turn.busy&&!turn.saved){turn.feedback=v;draw()}},
+  pickWord:v=>submit(+v),nextWord:next,sound:()=>say(turn.x.w,env)}
  window.addEventListener('hashchange',silence)
+ document.addEventListener('visibilitychange',()=>{
+  if(!turn)return
+  if(document.hidden)turn.hidden=performance.now()
+  else if(turn.hidden){turn.pause+=performance.now()-turn.hidden;turn.hidden=0}
+ })
  document.addEventListener('keydown',e=>{
-  if(!turn||!$('.v-card')||turn.busy||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||$('#modal').open)return
+  if(!turn||!$('.v-card')||turn.busy||e.repeat||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||$('#modal').open)return
   if(e.target.closest('input,textarea,select,[contenteditable=true]'))return
   const k=e.key.toUpperCase()
-  if(k==='P'&&!e.repeat){$('.v-card [data-do=sound]')?.click();return}
-  if(k==='ENTER'||k===' '){
-   if(e.target.closest('button,a,summary'))return
-   const action=turn.rating?'nextWord':'flip'
-   const control=$('.v-card [data-do='+action+']')
-   if(control){e.preventDefault();if(!e.repeat)control.click()}
-   return
-  }
-  if(turn.rating||isSpell()||e.repeat)return
-  let selector
-  if(turn.flipped&&/^[123]$/.test(k))selector='[data-do=rateWord][data-v="'+Object.keys(ratings)[+k-1]+'"]'
-  else if(/^[A-D1-4]$/.test(k))selector='[data-do=pickWord][data-v="'+(Number(k)?Number(k)-1:LETTERS.indexOf(k))+'"]'
-  else if(k==='0')selector='[data-do=skipWord]'
-  if(selector){const b=$('.v-card '+selector);if(b){e.preventDefault();b.click()}}
+  let control
+  if(k==='P')control=$('.v-card [data-do=sound]')
+  if(turn.saved&&(k==='ENTER'||k===' '))control=$('[data-do=nextWord]')
+  if(!turn.saved&&turn.method!=='intro'&&/^[A-D1-4]$/.test(k))
+   control=$('[data-do=pickWord][data-v="'+(Number(k)?Number(k)-1:LETTERS.indexOf(k))+'"]')
+  if(control){e.preventDefault();control.click()}
  })
  return {words,actions}
 }
-

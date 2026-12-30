@@ -16,8 +16,8 @@ export function target(){
 const boxIcon=i=>'<div class="iconbox '+['','blue','orange','purple'][i%4]+'">'+icon(['read','book','target','write'][i%4])+'</div>'
 export function reading(){
  const s=S.s,n=s.batch.length
- page(heading('百词阅读','每掌握 100 个不同的新单词，生成一组 4 篇、每篇 5 题的阅读。',btn('刷新进度','reload'))+
- '<div class="card"><div class="spread bottom"><span class="num">'+n+' <small>/ 100 词</small></span>'+go('继续背词','words','primary')+'</div>'+bar(n)+'<p class="desc top">同一单词复习多次只计一次。文章由本地模型生成，按正文词形核对覆盖，完成后可查看复现统计。</p><div class="tagline top">'+s.batch.map(w=>tag(w,'gray')).join('')+'</div>'+s.jobs.filter(j=>j.kind==='阅读'&&j.status!=='done').map(queueLine).join('')+'</div><div class="card top"><h2>阅读练习</h2>'+s.articles.map((r,i)=>line('第 '+(s.articles.length-i)+' 组 · '+stamp(r.at),btn('复现统计','detail','link',r.id),'<div class="actions">'+[0,1,2,3].map(j=>btn('第 '+(j+1)+' 篇','readTask','',r.id+'-'+j)).join('')+'</div>')).join('')+line('基础阅读','先练一篇原创阅读，熟悉考试题型',btn('开始练习','practice','','阅读理解'))+'</div>')
+ page(heading('百词阅读','每学完 100 个不同单词的首次尝试，生成一组 4 篇、每篇 5 题的阅读。',btn('刷新进度','reload'))+
+ '<div class="card"><div class="spread bottom"><span class="num">'+n+' <small>/ 100 词</small></span>'+go('继续背词','words','primary')+'</div>'+bar(n)+'<p class="desc top">即使答错进入回炉也计一次，词组与重复学习不另计。文章由本地模型生成，按正文词形核对覆盖，完成后可查看复现统计。</p><div class="tagline top">'+s.batch.map(w=>tag(w,'gray')).join('')+'</div>'+s.jobs.filter(j=>j.kind==='阅读'&&j.status!=='done').map(queueLine).join('')+'</div><div class="card top"><h2>阅读练习</h2>'+s.articles.map((r,i)=>line('第 '+(s.articles.length-i)+' 组 · '+stamp(r.at),btn('复现统计','detail','link',r.id),'<div class="actions">'+[0,1,2,3].map(j=>btn('第 '+(j+1)+' 篇','readTask','',r.id+'-'+j)).join('')+'</div>')).join('')+line('基础阅读','先练一篇原创阅读，熟悉考试题型',btn('开始练习','practice','','阅读理解'))+'</div>')
 }
 export function exam(){
  let s=S.s
