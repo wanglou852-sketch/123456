@@ -15,13 +15,13 @@ function home(){
  const peak=Math.max(1,...days.map(x=>x.n)),pending=h.filter(r=>r.body.sections&&totals(r.body).manual.length)
  const left=stats.left,reviewing=!!(stats.due||stats.pending)
  const hero=reviewing?'先复习 '+stats.due+' 个到期词，待回炉 '+stats.pending+' 个':learned===vocab.length?'4,000 个单词已全部学过':left?'今天，先学 '+left+' 个单词':'今日新词目标已完成'
- page('<div class="hero"><div class="caps">河南专升本　 /　 公共英语</div><h1>'+hero+'</h1><p>'+(left?'完成一组新词，再用一道题检验记忆。':'选一组专项练习，核对答案和解析。')+'</p>'+go((left||reviewing?'开始背词 ':'练习专项 ')+icon('arrow'),left||reviewing?'words':'target','primary')+'</div>'+
+ page('<div class="hero"><div class="caps">河南专升本　 /　 公共英语</div><h1>'+hero+'</h1><p>'+(reviewing?'先完成到期词和回炉词，再按剩余名额学习新词。':left?'完成一组新词，再用一道题检验记忆。':'选一组专项练习，核对答案和解析。')+'</p>'+go((left||reviewing?'开始背词 ':'练习专项 ')+icon('arrow'),left||reviewing?'words':'target','primary')+'</div>'+
  '<div class="metrics">'+metric('book','','累计学词',learned,'/ 4,000','words')+metric('history','blue','待复习',dueWords().length,'词条','words')+metric('target','orange','错词本',incorrect().length,'词条','words/wrong')+metric('flag','purple','最近模考',rec?totals(rec.body).score:'—','/ 150',rec?'result/'+rec.id:'exam')+'</div>'+
  '<div class="split"><div class="card"><div class="spread"><h2>今日任务</h2>'+tag('已完成 '+done+' / 3','gray')+'</div>'+
  line('核心词汇','新词 '+count+' / '+stats.limit+'　·　优先完成回炉',go(left?'去背词':'复习','words',left?'primary':''),box('book'))+
  line('题型专项','完成一组练习　·　已练 '+prac+' 组',go('去练习','target'),box('target','blue'))+
  line('作文练笔',writing?'今日已提交练笔':'选一个话题，写一篇 120 词短文',go('去写作','write'),box('write','orange'))+'</div>'+
- '<div class="card"><div class="spread"><h2>近七天学习</h2><small>活跃 '+days.filter(x=>x.n).length+' 天</small></div><div class="week">'+days.map((x,i)=>'<div class="'+(i===6?'today':'')+'" title="'+x.n+' 条记录"><i><b style="height:'+x.n/peak*100+'%"></b></i>'+(i===6?'今':x.day)+'</div>').join('')+'</div><hr><div class="spread bottom"><h3>今日新词</h3>'+go('调整目标','data','link')+'</div>'+bar(count/daily*100)+'<p class="desc">已完成 '+count+' 个，目标 '+daily+' 个。</p></div></div>'+
+ '<div class="card"><div class="spread"><h2>近七天学习</h2><small>活跃 '+days.filter(x=>x.n).length+' 天</small></div><div class="week">'+days.map((x,i)=>'<div class="'+(i===6?'today':'')+'" title="'+x.n+' 条记录"><i><b style="height:'+x.n/peak*100+'%"></b></i>'+(i===6?'今':x.day)+'</div>').join('')+'</div><hr><div class="spread bottom"><h3>今日新词</h3>'+go('调整目标','data','link')+'</div>'+bar(stats.limit?Math.min(100,count/stats.limit*100):0)+'<p class="desc">已完成 '+count+' 个，今日上限 '+stats.limit+' 个。</p></div></div>'+
  '<div class="split top"><div class="card"><div class="spread bottom"><h2>最近学习</h2>'+go('全部历史 '+icon('next'),'history','link')+'</div>'+(h.length?h.slice(0,4).map(logLine).join(''):'<p class="desc">完成第一次背词或练习后，这里会显示学习记录。</p>')+'</div><div class="card">'+
  (pending.length?'<h2>待自评 · '+pending.length+' 份</h2><p class="bottom">'+esc(pending[0].name)+'</p>'+go('继续自评','result/'+pending[0].id,'primary'):'<h2>120 分钟摸底</h2><p class="desc bottom">按近年卷型随机组卷，满分 150 分。交卷后核对译文，给作文分项打分。</p>'+go('进入模拟考场','exam'))+'</div></div>')
 }

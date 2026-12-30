@@ -45,7 +45,7 @@ function yearsLabel(v){
  return spans.join('、')
 }
 const speechPart=x=>(x.pos||x.zh.match(/^[a-z]+\./)?.[0]||'').split('/')[0].replace(/^v[ti]\./,'v.').replace(/^a\./,'adj.')
-const display=w=>w.replace(/\b(chinese|english|new york|united states|united nations|north america|white house|white olympics|winter olympics|olympic games|spring festival|netherlands|rem)\b/gi,s=>s==='rem'?'REM':s.replace(/\b\w/g,c=>c.toUpperCase()))
+const display=w=>w.replace(/\b(june|chinese|english|new york|united states|united nations|north america|white house|white olympics|winter olympics|olympic games|spring festival|netherlands|rem)\b/gi,s=>s==='rem'?'REM':s.replace(/\b\w/g,c=>c.toUpperCase()))
 function buildExampleIndex(words){
  const index=new Map(),items=new Set(words.map(x=>x.w))
  // Match whole tokens. Never expose a second occurrence of the target in a gap.
@@ -116,6 +116,35 @@ function say(w,env){
  speech.voice=voice;speech.lang=voice.lang;speech.rate=.85
  speech.onerror=e=>{if(!['interrupted','canceled'].includes(e.error))fallback()}
  speechSynthesis.speak(speech)
+}
+// Original exam practice patterns. Only phrases in the frequency table get an exam label.
+const patterns={
+ people:'people in the community',because:'because + 主语 + 谓语',time:'take time to do sth.',chinese:'Chinese culture',new:'learn a new skill',
+ make:'make a difference',only:'not only … but also …',like:'would like to do sth.',life:'in daily life',good:'be good at doing sth.',
+ children:'children under twelve',get:'get used to doing sth.',help:'help sb. do sth.',use:'make use of sth.',work:'work as a teacher',
+ said:'It is said that …',water:'save water',world:'around the world',young:'the young and the old',way:'a way to solve the problem',
+ different:'be different from',year:'once a year',after:'after doing sth.',old:'be old enough to do sth.',things:'things in common',
+ years:'in recent years',him:'ask him to help',take:'take part in',now:'from now on',parents:'live with one’s parents',
+ students:'a group of students',made:'be made of wood',too:'too … to do sth.',food:'healthy food',often:'How often …?',
+ over:'all over the world',go:'go on doing sth.',used:'used to do sth.',countries:'developing countries',must:'must have done sth.',
+ before:'before doing sth.',day:'every other day',women:'working women',having:'have → having',even:'even if + 从句',
+ better:'had better do sth.',feel:'feel like doing sth.',know:'know how to do sth.',during:'during the summer holiday',live:'live on one’s own',
+ need:'need to do sth.',want:'want sb. to do sth.',buy:'buy sth. for sb.',family:'family members',between:'between A and B',
+ money:'spend money on sth.',still:'still have time to do sth.',give:'give up doing sth.',important:'It is important to do sth.',since:'since last year',
+ become:'become interested in',found:'find → found → found',free:'be free to do sth.',while:'while + 主语 + be doing',however:'However, + 完整句',
+ own:'on one’s own',come:'come up with a plan',long:'as long as + 从句',place:'take place',school:'on the way to school',
+ got:'got up early',person:'in person',find:'find it difficult to do sth.',health:'be good for one’s health',never:'never give up',
+ same:'the same as',think:'think about doing sth.',every:'every two weeks',great:'make great progress',house:'a house with a garden',
+ today:'in today’s society',without:'without doing sth.',best:'try one’s best to do sth.',business:'on business',city:'in the city center',
+ decision:'make a decision',conduct:'conduct a survey',truck:'drive a truck',variety:'a variety of + 复数名词',several:'several + 复数名词',
+ 'according to':'according to + 名词或代词','have to':'have to + 动词原形','there are':'there are + 复数名词',
+ 'the same':'the same … as …','one of':'one of + 复数名词','a lot':'learn a lot from sb.','there is':'there is + 单数或不可数名词',
+ 'want to':'want to + 动词原形','such as':'such as + 名词或动名词','as well':'肯定句末尾 + as well','used to':'used to + 动词原形',
+ 'a lot of':'a lot of + 复数或不可数名词','more than':'more than + 数量','out of':'run out of time','because of':'because of + 名词或动名词',
+ 'may be':'may be + 形容词','part of':'be part of a team','live in':'live in a city','the young':'the young + 复数谓语',
+ 'as well as':'A as well as B 作主语，谓语与 A 一致','how to':'how to + 动词原形','years ago':'two years ago（一般过去时）',
+ 'like to':'like to + 动词原形','interested in':'be interested in doing sth.','too much':'too much + 不可数名词',
+ 'able to':'be able to + 动词原形','at all':'not … at all','for example':'For example, + 完整句','in the world':'the + 最高级 + in the world'
 }
 const prep=x=>({...x,brief:gloss(x),hints:gloss(x).replace(/[……\s（）]/g,'').split('；').filter(Boolean)})
 export function makeTrainer(env){
@@ -244,12 +273,14 @@ export function makeTrainer(env){
   return '<div class="audio-line"><span>/'+esc(x.ipa)+'/</span>'+btn(icon('sound')+' 发音','sound','link')+'</div>'
  }
  function useCase(x,e){
-  const exam=pools[1].find(p=>!x.phrase&&p.w.split(' ').includes(x.w))
-  const examples={people:'people in the community',because:'because + 主语 + 谓语',time:'take time to do sth.',decision:'make a decision',conduct:'conduct a survey',truck:'drive a truck',variety:'a variety of + 复数名词',several:'several + 复数名词'}
-  const around=e.en.slice(0,e.start).trim().split(/\s+/).slice(-2).concat(e.en.slice(e.start,e.end),e.en.slice(e.end).trim().split(/\s+/).slice(0,2)).join(' ').replace(/^[\s,.]+|[\s,.!?]+$/g,'')
-  const word=examples[x.w]||exam?.w||around
-  const kind=!examples[x.w]&&exam?'真题词组':'用法示例'
-  return '<div class="v-usage"><small>'+kind+'</small><b>'+esc(word)+'</b>'+(!examples[x.w]&&exam?'　'+esc(exam.zh):'')+'</div>'
+  const exam=!x.phrase&&pools[1].find(p=>p.w.split(' ').includes(x.w))
+  const pattern=Object.hasOwn(patterns,x.w)?patterns[x.w]:''
+  const before=e.en.slice(0,e.start).split(/[,;:!?.]/).pop().trim().split(/\s+/).slice(-2)
+  const after=e.en.slice(e.end).split(/[,;:!?.]/)[0].trim().split(/\s+/).slice(0,2)
+  const chunk=[...before,e.en.slice(e.start,e.end),...after].filter(Boolean).join(' ')
+  const word=pattern||exam?.w||chunk
+  const kind=pattern?'常见用法':exam?'真题词组':x.phrase?'词组用法':'句中用法'
+  return '<div class="v-usage"><small>'+kind+'</small><b>'+esc(word)+'</b>'+(!pattern&&exam?'　'+esc(exam.zh):'')+'</div>'
  }
  function detail(){
   const {x,example}=turn

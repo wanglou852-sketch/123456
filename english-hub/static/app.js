@@ -23,7 +23,7 @@ function home(){
  let max=Math.max(1,...days.map(x=>x.num)),f=p.focus||'主谓一致'
  let next=reviewing||learned<goal?'words':s.practice?'write':focusRoute(f)
  let done=+(!reviewing&&learned>=goal)+ +(s.practice>0)+ +(s.wrote>0)
- page('<div class="hero"><div class="caps">2027 河南专升本　 /　 公共英语</div><h1>'+(reviewing?'先复习 '+stats.due+' 个到期词，待回炉 '+stats.pending+' 个':learned<goal?'今天，先学 '+(goal-learned)+' 个单词':'今天的新词目标已完成')+'</h1><p>'+(learned<goal?'完成一组新词，再用一道题检验记忆。':'继续练习 '+esc(f)+'，把学过的词用起来。')+'</p>'+go(reviewing||learned<goal?'开始背词 '+icon('arrow'):'继续学习 '+icon('arrow'),next,'primary')+'</div>'+
+ page('<div class="hero"><div class="caps">2027 河南专升本　 /　 公共英语</div><h1>'+(reviewing?'先复习 '+stats.due+' 个到期词，待回炉 '+stats.pending+' 个':learned<goal?'今天，先学 '+(goal-learned)+' 个单词':'今天的新词目标已完成')+'</h1><p>'+(reviewing?'先完成到期词和回炉词，再按剩余名额学习新词。':learned<goal?'完成一组新词，再用一道题检验记忆。':'继续练习 '+esc(f)+'，把学过的词用起来。')+'</p>'+go(reviewing||learned<goal?'开始背词 '+icon('arrow'):'继续学习 '+icon('arrow'),next,'primary')+'</div>'+
  '<div class="metrics">'+metric('book','','累计学词',words.length,'/ 4,000')+metric('history','blue','待复习',s.cards.filter(isDue).length,'词条')+metric('target','orange','错词本',wrong,'词条')+metric('flag','purple','最近模考',score??'—','/ 150')+'</div>'+
  '<div class="split"><div class="card"><div class="spread"><h2>今日任务</h2>'+tag('已完成 '+done+' / 3','gray')+'</div>'+
  line('核心词汇','新词 '+learned+' / '+goal+'　·　优先完成回炉',go(learned>=goal?'复习':'去背词','words',learned>=goal?'':'primary'),box('book'))+
