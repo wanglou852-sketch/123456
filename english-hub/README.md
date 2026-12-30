@@ -46,7 +46,7 @@ This is another paragraph.
 ### 词库与百词阅读
 
 - 内置 4,000 个不同词形和 386 个词组。真题词表取自上级目录 2009—2024 年扫描卷与 2025—2026 年网络整理卷的统计，去除专名和不适用条目后保留 2,464 个单词及 386 个词组。补入 1,536 个 [ECDICT](https://github.com/skywind3000/ECDICT) 高考、四级词条，授权见 content/ECDICT-LICENSE.txt。考频表示原始词形计数，拓展词未标真题考频。部分真题释义、音标和网络整理卷有误差。
-- 参考音标以 [CMUdict](https://github.com/cmusphinx/cmudict) 转写的美式读音为主，个别词由人工补充，许可声明见 `static/lexicon.js`。短句来自自编练习及 [Tatoeba 英语 CC0 数据](https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_CC0.tsv.bz2)。有些句子只提供英文。真题标注用于考频、年份及词组，常见用法与短句用于练习，不作为真题原文。自动提取的搭配和多义词语境还需逐条校订。
+- 参考音标以 [CMUdict](https://github.com/cmusphinx/cmudict) 转写的美式读音为主，个别词由人工补充，许可声明见 `static/lexicon.js`。短句来自自编练习及 [Tatoeba 英语 CC0 数据](https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences_CC0.tsv.bz2)。每个词条至少有两句不同的语境，跨天复习会切换句子与提问方式。有些句子只提供英文。真题标注用于考频、年份及词组，常见用法与短句用于练习，不作为真题原文。自动提取的搭配和多义词语境还需逐条校订。
 - 每 100 个不同单词结束首轮学习尝试时自动排队生成 4 篇阅读。完成全部测试或因选错终止均计一次，只看新词卡、词组、重复复习和单题加练不计。命题结合原创情节、题目和本地模型扩写。每篇 5 题。系统要求正文覆盖全部目标词且合计至少 160 次，未达标的批次会重试。后台任务在网站运行期间处理，重启后继续，个别词的语境和行文可能生硬。百词阅读可展开核对词表。
 - 模拟卷根据[近年结构](https://zsb.xdf.cn/202610/15448915.html)、[题型分值](https://www.henanzsbzx.com/hnzsb/sbtk/1414.html)和本地真题报告拟定。阅读、完形、判断、英译汉、选词、汉译英、改错和作文依次为 40、20、10、10、15、15、20、20 分。沿用到 2027 年是备考假设。原独立语法单选拆入 14 个知识点。试卷从原创题库抽取、重排，可选加入最近的百词阅读。有限题库会重复，尤其是整篇完形。
 

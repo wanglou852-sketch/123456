@@ -255,7 +255,7 @@ export function makeTrainer(env){
   const eligible=pool.filter(y=>!paused[y.w])
   const choices=method==='intro'?[]:optionsFor(x,eligible.length>30?eligible:pool,quick==='mix'?x.mate:null)
   const sceneIndex=(c?.days||0)+(c?.misses||0)
-  const example=x.examples[(sceneIndex+Number(method==='gap'&&x.examples.length>1))%x.examples.length]
+  const example=x.examples[(sceneIndex+Number(method==='gap'))%x.examples.length]
   const interpret=method==='gap'&&sceneIndex%2===1
   const kind=reasked?'回炉重学':quick?'单题加练':c?.credited?'复习':'新学'
   turn={...entry,steps,path,method,example,interpret,kind,choices,final:steps.length===path.length-1,
@@ -298,7 +298,7 @@ export function makeTrainer(env){
    return header+'<div class="word v-intro"><h1 lang="en">'+esc(display(x.w))+'</h1>'+soundRow(x)+'</div>'+
     '<div class="v-meaning">'+esc(x.pos+' '+x.brief)+'</div>'+useCase(x,example)+
     '<div class="v-sample v-intro-ex"><div lang="en">'+sampleText(example)+'</div><div class="muted">'+esc(example.zh)+'</div></div>'+
-    '<div class="v-feedback"><b>你对这个词有多熟悉？</b><small>只调整复习间隔，三道题都要做</small></div>'+
+    '<div class="v-feedback"><b>你对这个词有多熟悉？</b><small>自评会影响复习时间，三道题都要做</small></div>'+
     '<div class="v-votes">'+Object.entries(familiarity).map(([k,v])=>btn(v,'selfRate','',k)).join('')+'</div>'
   }
   const cn=method==='pick'||method==='audio'||interpret

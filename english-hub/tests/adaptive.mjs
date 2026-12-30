@@ -25,8 +25,10 @@ for(const x of all){
  const [ipa,...sentences]=lexicon[x.w]
  const match=new RegExp('\\b'+x.w+'\\b','gi')
  assert.ok(ipa.trim()&&x.brief.trim(),x.w)
- assert.ok(index.has(x.w)||sentences.length,x.w)
- for(const en of sentences)assert.equal(en.match(match)?.length,1,x.w+' / '+en)
+ const examples=index.has(x.w)?[index.get(x.w).en,...sentences]:sentences
+ const contexts=new Set(examples.map(en=>en.toLowerCase().replace(/[^a-z]/g,'')))
+ assert.ok(contexts.size>=2,x.w+' needs two different contexts')
+ for(const en of examples)assert.equal(en.match(match)?.length,1,x.w+' / '+en)
  const opts=optionsFor(x,x.phrase?phrases:words)
  assert.ok(opts.includes(x))
  for(const key of ['w','brief'])assert.equal(new Set(opts.map(y=>y[key])).size,4,x.w)
@@ -73,4 +75,4 @@ const result=spawnSync('python',['-X','utf8','-c',
  {cwd:fileURLToPath(hub),encoding:'utf8',input:JSON.stringify(vectors)})
 assert.equal(result.status,0,result.stderr)
 assert.deepEqual(JSON.parse(result.stdout),expected)
-console.log('OK',all.length,'entries, IPA, examples, choices, workload, 100-word reading and',vectors.length,'matching scheduler traces')
+console.log('OK',all.length,'entries, IPA, 2+ contexts, choices, workload, 100-word reading and',vectors.length,'matching scheduler traces')
