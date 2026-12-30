@@ -3,6 +3,7 @@ import json, os, sqlite3, time, random, re, math
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import date
+from memory_rules import flow, schedule, STEPS, FAMILIARITY
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('HUB_DATA',ROOT/'data')).resolve()
 DATA.mkdir(exist_ok=True,parents=True)
@@ -57,29 +58,44 @@ def queue(c,kind,ref,payload):
     c.execute("insert or ignore into jobs(at,kind,ref,status,payload) values(?,?,?,'queued',?)",(now(),kind,ref,dump(payload)))
 def analysis(c,eid):
     queue(c,'分析','feedback-'+str(eid),{'event':eid})
-WORD_FLOW=('pick','reverse','recall','spell')
+WORD_FLOW=('intro',)+STEPS
 RETRY_GAP=5
 
-def word_queue(c,pending=None):
+def word_queue(c):
     return get(c,'wordQueue',{})
 
+def expand_card(row):
+    row.update(json.loads(row.pop('memory','{}')))
+    return row
+
 def upgrade_words(c):
-    """Older builds counted starts, so their counters cannot prove completion."""
+    """Retain old credit and the verified five-word counts. Archive incompatible steps."""
+    if 'memory' not in [r[1] for r in c.execute("pragma table_info(cards)")]:
+        c.execute("alter table cards add column memory text not null default '{}'")
+    version=get(c,'wordVersion',1)
+    if version>=3:return
     pending=get(c,'wordSteps',{})
     held=word_queue(c)
-    if get(c,'wordVersion')==2:return
-    for w,steps in list(pending.items()):
-        miss=next((s for s in steps if s.get('rating')=='forget' or s.get('selectedText')=='不认识'),None)
-        if miss:
+    for w,steps in pending.items():
+        if any(s.get('rating')=='forget' for s in steps):
             held.setdefault(w,dict(at=0,times=1))
-            held[w].update(training=miss['training'],selectedText=miss.get('selectedText',''))
+        if w in held:held[w]['prior']=steps
+        record(c,'背词',w,dict(training='legacy',steps=steps,zh=INDEX[w]['zh'],archived=True))
     for w,slot in held.items():
-        slot.update(seen=[],gap=RETRY_GAP)
-        if w in pending:slot['prior']=pending.pop(w)
+        if version<2:slot['seen']=[]
+        slot['gap']=5
         c.execute('update cards set wrong=1,due=0,streak=0 where w=?',(w,))
-    put(c,'wordSteps',pending)
+    for row in rows(c,'select * from cards'):
+        w=row['w']
+        old=bool(row['learned'])
+        state='待回炉' if w in held else '待复习' if old or row['wrong'] else '学习中'
+        meta=dict(credited=row['learned'],strength=25 if old and not row['wrong'] else 0,days=0,
+                  lastRound=row['seen'],lastPass=row['learned'],lastError=row['seen'] if row['wrong'] else 0,status=state)
+        due=row['due'] or (now() if (old or row['wrong']) and w not in held else 0)
+        c.execute('update cards set memory=?,due=? where w=?',(dump(meta),due,w))
+    put(c,'wordSteps',{})
     put(c,'wordQueue',held)
-    put(c,'wordVersion',2)
+    put(c,'wordVersion',3)
 
 def retry_head(held):
     if not held:return None
@@ -125,7 +141,9 @@ def update_word_kit(c,a):
     kit=get(c,'wordKit',{})
     op=a['op']
     if op=='preferences':
-        kit.update(gap=5,auto=a['auto'] is True,exam=a['exam'] is True)
+        daily=a.get('daily',kit.get('daily',30))
+        if type(daily)!=int or not 0<=daily<=200:raise ValueError('新词上限需在 0 到 200 之间')
+        kit.update(daily=daily,gap=5,auto=a['auto'] is True,exam=a['exam'] is True)
     elif op in ('add','remove'):
         if not isinstance(a['words'],list) or not all(w in INDEX for w in a['words']):
             raise ValueError('词条不在本地词库内')
@@ -143,96 +161,94 @@ def update_word_kit(c,a):
     put(c,'wordKit',kit)
     return kit
 
-def card(c,w,mode,value,rating=None,training=None,selected='',confused=None,letter=''):
-    """One transactional response, shared by vocabulary, phrases and independent drills."""
+def card(c,w,mode,value,rating=None,training=None,selected='',confused=None,letter='',ms=0,feedback='',scene='',options=None):
+    """Steps, trajectories, queue, reading credits and review state commit atomically."""
     word=INDEX[w]
-    old=one(c,'select * from cards where w=?',w)
-    if mode not in ('learn','spell','wrong','review','quick'):raise ValueError('请刷新词卡')
-    if mode=='wrong' and (not old.get('wrong') or training!='pick'):
-        raise ValueError('该词已移出错词本，请刷新')
+    if mode not in ('learn','quick','review') or training not in ('intro','pick','reverse','gap','audio','context'):
+        raise ValueError('训练方式已更新，请刷新页面')
+    if mode!='learn' and training=='intro':raise ValueError('不支持此步骤')
+    row=expand_card(one(c,'select * from cards where w=?',w))
+    item=dict(w=w,learned=0,misses=0,streak=0,due=0,seen=0,wrong=0,strength=0,status='未学习')
+    item.update(row)
+    ts=now()
     cycle=mode=='learn'
-    if mode=='spell':training='spell'
-    if mode=='review':training='pick'
-    if training=='defer':training,selected='pick','不认识'
-    spelling=training=='spell'
-    ok=(re.sub(r'\s+',' ',str(value).strip().lower())==w) if spelling else value is True
-    rated='fuzzy' if cycle and training=='recall' and rating=='fuzzy' else 'know' if ok else 'forget'
     pending=get(c,'wordSteps',{})
     held=word_queue(c)
     prior=held.get(w)
     head=retry_head(held)
     steps=pending.get(w,[])
-    if prior and (not cycle or head!=w):
-        raise ValueError('待回炉词还不能单独练习，请按队列继续背诵')
-    if head and head!=w and mode!='review':
-        raise ValueError('已有错词到期，请刷新后先完成回炉')
+    if prior and (not cycle or head!=w):raise ValueError('待回炉词请按顺序完成')
+    if head and head!=w and mode!='review':raise ValueError('已有错词到期，请刷新后先完成回炉')
     if cycle:
-        expected=WORD_FLOW[len(steps)]
-        if ('reverse' if training=='gap' else training)!=expected:
-            raise ValueError('这张词卡的进度已变化，请刷新后继续')
-    selected=str(value if spelling else selected)[:250]
-    ts=now()
-    misses=old.get('misses',0)
-    learned=old.get('learned',0)
-    def save(streak,due,wrong):
-        c.execute('insert or replace into cards(w,learned,misses,streak,due,seen,wrong) values(?,?,?,?,?,?,?)',
-                  (w,learned,misses,streak,due,ts,int(wrong)))
-        current=one(c,'select * from cards where w=?',w)
-        if w in pending:current['steps']=pending[w]
+        path=flow(item,prior)
+        if len(steps)>=len(path) or training!=path[len(steps)]:
+            raise ValueError('词卡进度已变化，请刷新后继续')
+    if feedback not in (*FAMILIARITY,''):raise ValueError('请重新选择熟悉度')
+    if training=='intro' and not feedback:raise ValueError('请先选择熟悉度')
+    ok=training=='intro' or value is True
+    if options is not None:
+        if not isinstance(options,list) or len(options)!=4 or len(set(options))!=4 or w not in options or any(k not in INDEX for k in options):
+            raise ValueError('选项已变化，请刷新题目')
+        if letter not in ('A','B','C','D'):raise ValueError('请选择 A 到 D')
+        chosen=options['ABCD'.index(letter)]
+        ok=chosen==w
+        confused=None if ok else chosen
+    step=dict(training=training,at=ts,ms=max(0,min(int(ms),3600000)),rating='know' if ok else 'forget',
+              selectedText=str(selected)[:250],letter=letter if letter in ('A','B','C','D') else '',
+              feedback=feedback,scene=str(scene)[:80],confused=confused if confused in INDEX else None)
+    if options:step['options']=options
+    item['seen']=ts
+    path_steps=steps+[step] if cycle else [step]
+    batch=get(c,'batch',[])
+    def save():
+        keys=('w','learned','misses','streak','due','seen','wrong')
+        meta={k:v for k,v in item.items() if k not in keys}
+        c.execute('insert or replace into cards(w,learned,misses,streak,due,seen,wrong,memory) values(?,?,?,?,?,?,?,?)',
+                  tuple(item[k] for k in keys)+(dump(meta),))
         put(c,'wordSteps',pending)
         put(c,'wordQueue',held)
-        return dict(ok=rated=='know',wrong=int(wrong),current=current,batch=get(c,'batch',[]),wordQueue=held)
-    step=dict(training=training,rating=rated,selectedText=selected,letter=letter if letter in ('A','B','C','D') else '')
-    kind={'learn':'背词','spell':'拼写','wrong':'错词复习','review':'词量错词','quick':'词本练习'}[mode]
-    if rated!='know':
-        # Drop the unfinished path, even for an error in a separate drill.
-        pending.pop(w,None)
-        misses+=1
+        current=item.copy()
+        if w in pending:current['steps']=pending[w]
+        return dict(ok=ok,wrong=item['wrong'],current=current,batch=batch,wordQueue=held)
+    if cycle and ok and len(path_steps)<len(path):
+        pending[w]=path_steps
+        item['status']='待回炉' if prior else '学习中'
+        return save()
+    if cycle or not ok:pending.pop(w,None)
+    first=cycle and not item.get('credited')
+    if first:item['credited']=ts
+    elif cycle:item['lastReview']=ts
+    trace=schedule(item,ts,path_steps,ok,bool(prior),cycle)
+    result=dict(**step,ok=ok,steps=path_steps,zh=word['zh'],due=item['due'],memory=trace,first=first,mode=mode)
+    if not ok:
         advance_retry(held,w,bool(prior),False)
         order=max(time.time_ns()//1_000_000,1+max((s['at'] for s in held.values()),default=0))
-        slot=dict(**step,at=order,errorTime=ts,gap=RETRY_GAP,seen=[],times=(prior or {}).get('times',0)+1)
-        held[w]=slot
-        response=save(0,0,True)
-        if (training in ('pick','reverse','audio','gap') and confused in INDEX and confused!=w
-                and INDEX[confused]['phrase']==word['phrase']):
-            mix=word_mix(c)
-            pairs=mix.setdefault(w,{})
-            pairs[confused]=pairs.get(confused,0)+1
-            put(c,'wordMix',mix)
-            response['confused']=pairs
-        record(c,kind,w,dict(**step,ok=False,zh=word['zh'],retry='waiting',attempt=slot['times'],
-                             errorTime=ts,steps=(steps if cycle else [])+[step],due=0))
-        return response
-
-    if cycle:
-        steps=steps+[step]
-        if len(steps)<len(WORD_FLOW):
-            pending[w]=steps
-            return save(old.get('streak',0),old.get('due',0),bool(old.get('wrong')))
-        pending.pop(w,None)
+        held[w]=dict(step,at=order,errorTime=ts,gap=RETRY_GAP,seen=[],times=(prior or {}).get('times',0)+1)
+        result.update(retry='waiting',attempt=held[w]['times'],errorTime=ts)
+        if steps and not cycle:result['interrupted']=steps
+    elif cycle:
+        item['learned']=item['learned'] or ts
         held.pop(w,None)
         advance_retry(held,w,bool(prior),True)
-    first=not learned and cycle
-    if first:learned=ts
-    streak=1 if first or prior else old.get('streak',0)+1
-    days=[1,2,4,7,15,30][min(streak-1,5)]
-    due=ts+days*86400 if learned else 0
-    if mode=='quick' or w in pending:
-        due=old.get('due',0)
-        streak=old.get('streak',0)
-    wrong=bool(old.get('wrong')) and not cycle and (mode=='quick' or streak<2)
-    response=save(streak,due,wrong)
-    result=dict(**step,ok=True,zh=word['zh'],due=due,method=get(c,'plan',{}).get('method','间隔复习'))
-    if cycle:result.update(training='cycle',steps=steps)
-    if prior:result.update(retry='passed',attempt=prior['times'],after=prior['seen'])
-    eid=record(c,kind,w,result)
-    if first and not word['phrase']:
-        group=response['batch']+[w]
-        if len(group)==100:
-            queue(c,'阅读','reading-'+str(eid),{'words':group})
-            group=[]
-        put(c,'batch',group)
-        response['batch']=group
+        result['training']='cycle'
+        if prior:result.update(retry='passed',attempt=prior['times'],after=prior['seen'])
+    elif mode=='quick' and w not in pending:
+        advance_retry(held,w,False,True)
+    pairs=None
+    if not ok and confused in INDEX and confused!=w and INDEX[confused]['phrase']==word['phrase']:
+        mix=word_mix(c)
+        pairs=mix.setdefault(w,{})
+        pairs[confused]=pairs.get(confused,0)+1
+        put(c,'wordMix',mix)
+    eid=record(c,{'learn':'背词','review':'词量错词','quick':'词本练习'}[mode],w,result)
+    if first and not word['phrase'] and w not in batch:
+        batch=batch+[w]
+        if len(batch)==100:
+            queue(c,'阅读','reading-'+str(eid),{'words':batch})
+            batch=[]
+        put(c,'batch',batch)
+    response=save()
+    if pairs:response['confused']=pairs
     return response
 
 def quiz(c):
@@ -260,9 +276,9 @@ def estimate(c,a):
         t['value']=x
         if x==-1:
             skips+=1
-            card(c,t['w'],'review',False,selected='不认识')
+            card(c,t['w'],'review',False,training='pick',selected='不认识')
         elif x==t['ans']:correct+=1
-        else:card(c,t['w'],'review',False,selected=t['opts'][x],letter='ABCD'[x])
+        else:card(c,t['w'],'review',False,training='pick',selected=t['opts'][x],letter='ABCD'[x])
     estimate=round(max(0,correct-(80-skips-correct)/3)*50)
     result=dict(estimate=estimate,correct=correct,skips=skips,items=tests)
     put(c,'quiz',None)

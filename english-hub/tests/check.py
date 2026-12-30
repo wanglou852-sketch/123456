@@ -26,7 +26,8 @@ assert get('state')['cards']==[]
 assert c.get('/api/pronounce?w=not-a-bank-entry').status_code==404
 assert c.get('/api/pronounce?w=time',headers={'Sec-Fetch-Site':'cross-site'}).status_code==403
 def complete(con,w):
-    for step in WORD_FLOW:result=card(con,w,'learn',w if step=='spell' else True,'know',step)
+    row=one(con,'select * from cards where w=?',w)
+    for step in flow(row,w in word_queue(con)):result=card(con,w,'learn',True,'know',step,feedback='known' if step=='intro' else '')
     return result
 with db(True) as con:
     put(con,'enabled',False)
@@ -36,38 +37,39 @@ with db(True) as con:
     complete(con,'according to')
     assert len(getattr(jobs,'get')(con,'batch'))==99
     target=VOCAB[99]['w']
-    for step in ('pick','reverse'):
-        partial=card(con,target,'learn',True,'know',step)
+    for step in ('intro','pick','reverse'):
+        partial=card(con,target,'learn',True,'know',step,feedback='known' if step=='intro' else '')
         assert len(partial['batch'])==99 and not partial['current']['learned']
         assert not one(con,"select * from jobs where kind='阅读'")
         assert not one(con,"select * from events where kind='背词' and title=?",target)
-        try:card(con,target,'learn',True,'know',step)
+        try:card(con,target,'learn',True,'know',step,feedback='known' if step=='intro' else '')
         except ValueError:pass
         else:raise AssertionError('Replayed step accepted')
-    card(con,target,'learn',True,'know','recall')
-    card(con,target,'learn',target,'know','spell')
+    card(con,target,'learn',True,'know','gap')
     assert one(con,'select streak from cards where w=?',target)['streak']==1
     assert len(rows(con,"select * from events where kind='背词' and title=?",target))==1
     assert not jobs.get(con,'batch')
     assert len(rows(con,"select * from jobs where kind='阅读'"))==1
     assert len(set(json.loads(one(con,"select payload from jobs where kind='阅读'")['payload'])['words']))==100
-    for mode in ['learn','spell']:
-        if mode=='learn':complete(con,target)
-        else:card(con,VOCAB[100]['w'],mode,VOCAB[100]['w'])
-        assert not jobs.get(con,'batch')
-    assert not one(con,'select * from cards where w=?',VOCAB[100]['w'])['learned']
+    complete(con,target)
+    assert not jobs.get(con,'batch')
     other=VOCAB[101]['w']
-    card(con,other,'learn',True,'know','pick')
-    failed=card(con,other,'learn',False,'forget','gap','wrong',letter='B')['current']
+    card(con,other,'learn',True,training='intro',feedback='unsure')
+    failed=card(con,other,'learn',False,'forget','pick','wrong',letter='B')['current']
     assert failed['wrong'] and failed['misses']==1 and failed['learned']==0 and 'steps' not in failed
+    assert jobs.get(con,'batch')==[other]
     for w in VOCAB[:5]:complete(con,w['w'])
     result=complete(con,other)['current']
     assert not result['wrong'] and result['learned'] and jobs.get(con,'batch')==[other]
-    update_word_kit(con,dict(op='preferences',gap=2,auto=False,exam=True))
-    assert jobs.get(con,'wordKit')['gap']==5
-for word in ['people','according to']:
-    assert post('word',dict(mode='spell',value='oops',w=word))['wrong']
-    assert c.post('/api/word',headers={'X-Study':'local'},json=dict(mode='spell',value=word,w=word)).status_code==400
+    update_word_kit(con,dict(op='preferences',gap=2,auto=False,exam=True,daily=17))
+    assert jobs.get(con,'wordKit')['gap']==5 and jobs.get(con,'wordKit')['daily']==17
+    for item in VOCAB[102:200]:complete(con,item['w'])
+    w=VOCAB[200]['w']
+    card(con,w,'learn',True,training='intro',feedback='known')
+    card(con,w,'learn',False,training='pick')
+    assert not jobs.get(con,'batch') and w in word_queue(con)
+    assert len(rows(con,"select * from jobs where kind='阅读'"))==2
+assert c.post('/api/word',headers={'X-Study':'local'},json=dict(mode='spell',value=other,w=other)).status_code==400
 assert len(post('quiz',{}))==80
 assert post('estimate',dict(answers=[-1]*80))['estimate']==0
 assert len([x for x in get('state')['cards'] if x['wrong']])>=80

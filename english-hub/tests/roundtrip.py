@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     import jobs,server
     with db(True) as c:
         put(c,'enabled',True)  # This explicit end-to-end test uses only temporary synthetic data.
-        for word in VOCAB[:3]:card(c,word['w'],'spell','xxx')
+        for word in VOCAB[:3]:card(c,word['w'],'quick',False,training='pick',selected='示例')
         put(c,'next',now()-2)
     jobs.tick();jobs.tick()
     assert jobs.run()
